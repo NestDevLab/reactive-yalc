@@ -1,5 +1,11 @@
 # @reactive-yalc/ui
 
+## 0.4.0
+
+### Minor Changes
+
+- fed1a92: Add a controlled headless viewport-positioning hook and coordinate helpers with inset-aware bounds, thresholded pointer gestures, cancellation, keyboard movement, Escape rollback and position locking.
+
 ## 0.3.0
 
 ### Minor Changes
