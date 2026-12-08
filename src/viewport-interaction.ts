@@ -18,6 +18,8 @@ export function createViewportInteraction(initial: ViewportPositionOptions) {
   let gesture: { kind: 'pointer' | 'keyboard'; start: ViewportPoint;
     pointer?: { id: number; x: number; y: number; target: HTMLElement }; } | null = null;
   let suppressClick = false;
+  const heldKeys = new Set<string>();
+  let suppressKeyboard = false;
   const listeners = new Set<() => void>();
   const emit = () => { for (const listener of listeners) listener(); };
   const setPreview = (point: ViewportPoint | null) => { preview = point; emit(); };
@@ -30,7 +32,11 @@ export function createViewportInteraction(initial: ViewportPositionOptions) {
       } catch { /* The browser may already have released a detached target. */ }
     }
   };
-  const cancel = () => { release(); setPreview(null); };
+  const cancel = () => {
+    if (heldKeys.size) suppressKeyboard = true;
+    release();
+    setPreview(null);
+  };
   const complete = () => {
     const result = preview;
     const start = gesture?.start;
@@ -79,11 +85,18 @@ export function createViewportInteraction(initial: ViewportPositionOptions) {
     onLostPointerCapture(event) { if (gesture?.pointer?.id === event.pointerId) cancel(); },
     onKeyDown(event) {
       if (event.key === 'Escape' && gesture) { event.preventDefault(); cancel(); return; }
-      if (options.locked || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           event.target !== event.currentTarget || gesture?.kind === 'pointer') return;
       const direction = Object.hasOwn(arrows, event.key) ? arrows[event.key] : undefined;
       if (!direction) return;
       event.preventDefault();
+      heldKeys.add(event.key);
+      // A canceled held sequence cannot become a new gesture through auto-repeat or another key.
+      // Orphan repeat events (e.g. after focus returns) also require release and a fresh press.
+      if (options.locked || suppressKeyboard || (!gesture && event.repeat)) {
+        suppressKeyboard = true;
+        return;
+      }
       if (!gesture) gesture = { kind: 'keyboard', start: { ...options.position } };
       const current = preview ?? gesture.start;
       const pixel = calculateViewportPosition({ ...options, position: current });
@@ -91,9 +104,21 @@ export function createViewportInteraction(initial: ViewportPositionOptions) {
       setPreview(normalized({ x: pixel.x + direction.x * step, y: pixel.y + direction.y * step }, current));
     },
     onKeyUp(event) {
-      if (gesture?.kind === 'keyboard' && Object.hasOwn(arrows, event.key)) { event.preventDefault(); complete(); }
+      if (!Object.hasOwn(arrows, event.key)) return;
+      heldKeys.delete(event.key);
+      if (suppressKeyboard) {
+        event.preventDefault();
+        if (!heldKeys.size) suppressKeyboard = false;
+        return;
+      }
+      if (gesture?.kind === 'keyboard') { event.preventDefault(); complete(); }
     },
-    onBlur() { if (gesture?.kind === 'keyboard') complete(); else if (gesture) cancel(); },
+    onBlur() {
+      if (gesture?.kind === 'keyboard') complete(); else if (gesture) cancel();
+      // Releases may occur outside this handle. A later repeat cannot start a gesture by itself.
+      heldKeys.clear();
+      suppressKeyboard = false;
+    },
     onClickCapture(event) {
       if (suppressClick && event.detail !== 0) {
         suppressClick = false;
@@ -104,7 +129,7 @@ export function createViewportInteraction(initial: ViewportPositionOptions) {
   };
   return {
     bindings, cancel,
-    configure(next: ViewportPositionOptions) { options = next; if (next.locked && gesture) cancel(); },
+    configure(next: ViewportPositionOptions) { options = next; if (next.locked && (gesture || heldKeys.size)) cancel(); },
     getSnapshot: () => preview,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
   };

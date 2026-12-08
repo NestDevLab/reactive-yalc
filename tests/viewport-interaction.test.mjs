@@ -146,3 +146,66 @@ test('a new descendant press is not suppressed after a canceled or completed dra
     assert.equal(s.captured(), null);
   }
 });
+
+for (const cancellation of ['Escape', 'cancel', 'lock']) {
+  test(`${cancellation} suppresses a held multi-key sequence until every key is released`, () => {
+    const s = setup();
+    s.send('onKeyDown', { key: 'ArrowRight' });
+    s.send('onKeyDown', { key: 'ArrowDown' });
+    s.send('onKeyDown', { key: 'ArrowRight', repeat: true });
+    if (cancellation === 'Escape') s.send('onKeyDown', { key: 'Escape' });
+    else if (cancellation === 'cancel') s.store.cancel();
+    else {
+      s.store.configure({ ...s.options, locked: true });
+      s.store.configure({ ...s.options, locked: false });
+    }
+    assert.equal(s.store.getSnapshot(), null);
+    s.send('onKeyDown', { key: 'ArrowRight', repeat: true });
+    s.send('onKeyUp', { key: 'ArrowRight' });
+    s.send('onKeyDown', { key: 'ArrowDown', repeat: true });
+    // Even a new direction cannot restart while part of the canceled sequence is held.
+    s.send('onKeyDown', { key: 'ArrowLeft' });
+    s.send('onKeyUp', { key: 'ArrowDown' });
+    s.send('onKeyDown', { key: 'ArrowLeft', repeat: true });
+    assert.equal(s.store.getSnapshot(), null);
+    s.send('onKeyUp', { key: 'ArrowLeft' });
+    s.send('onBlur');
+    assert.deepEqual(s.completed, []);
+    s.send('onKeyDown', { key: 'ArrowRight' });
+    s.send('onKeyUp', { key: 'ArrowRight' });
+    assert.deepEqual(s.completed, [{ x: 0.55, y: 0.5 }]);
+  });
+}
+
+for (const cancellation of ['Escape', 'cancel', 'lock']) {
+  test(`${cancellation} ignores held single-key repeats and permits the next fresh press`, () => {
+    const s = setup(); s.send('onKeyDown', { key: 'ArrowRight' });
+    if (cancellation === 'Escape') s.send('onKeyDown', { key: 'Escape' });
+    else if (cancellation === 'cancel') s.store.cancel();
+    else {
+      s.store.configure({ ...s.options, locked: true });
+      s.store.configure({ ...s.options, locked: false });
+    }
+    for (let i = 0; i < 3; i++) s.send('onKeyDown', { key: 'ArrowRight', repeat: true });
+    assert.equal(s.store.getSnapshot(), null);
+    s.send('onKeyUp', { key: 'ArrowRight' });
+    assert.deepEqual(s.completed, []);
+    s.send('onKeyDown', { key: 'ArrowRight' }); s.send('onKeyUp', { key: 'ArrowRight' });
+    assert.deepEqual(s.completed, [{ x: 0.55, y: 0.5 }]);
+  });
+}
+
+test('a held arrow started while locked and orphan repeats cannot resume movement after unlock or blur', () => {
+  const s = setup({ locked: true });
+  s.send('onKeyDown', { key: 'ArrowRight' });
+  s.store.configure({ ...s.options, locked: false });
+  s.send('onKeyDown', { key: 'ArrowRight', repeat: true });
+  assert.equal(s.store.getSnapshot(), null);
+  s.send('onKeyUp', { key: 'ArrowRight' });
+  s.send('onKeyDown', { key: 'ArrowRight' }); s.store.cancel(); s.send('onBlur');
+  s.send('onKeyDown', { key: 'ArrowRight', repeat: true });
+  assert.equal(s.store.getSnapshot(), null);
+  s.send('onKeyUp', { key: 'ArrowRight' }); assert.deepEqual(s.completed, []);
+  s.send('onKeyDown', { key: 'ArrowRight' }); s.send('onKeyUp', { key: 'ArrowRight' });
+  assert.deepEqual(s.completed, [{ x: 0.55, y: 0.5 }]);
+});

@@ -156,7 +156,9 @@ Escape, `cancel()` and unmount roll back without completion. A completed drag su
 pointer-generated click, while a subthreshold press retains normal activation.
 
 Arrow keys preview movement with repeat support; Shift selects the fine step. The first arrow
-keyup or blur completes the keyboard sequence once. Escape cancels. Modified browser shortcuts
+keyup or blur completes the keyboard sequence once. Escape cancels. After Escape, `cancel()`
+or locking, movement remains suppressed until all held arrow keys are released; only a fresh
+press can start another sequence. Repeats arriving without an active sequence are ignored. Modified browser shortcuts
 (Alt/Ctrl/Meta) pass through. Locking cancels any in-flight gesture and blocks pointer/keyboard
 movement; unlocking permits new gestures. `moving` reports an active preview. Resize and inset
 updates reproject without completion, and a collapsed axis retains its normalized coordinate
