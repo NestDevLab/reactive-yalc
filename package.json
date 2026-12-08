@@ -55,6 +55,7 @@
     "@changesets/cli": "^2.29.0",
     "@types/react": "^19.1.0",
     "react": "^19.1.0",
-    "typescript": "~5.8.2"
+    "typescript": "~5.8.2",
+    "react-dom": "^19.1.0"
   }
 }

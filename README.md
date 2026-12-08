@@ -103,3 +103,72 @@ with `publish: true` on `main` runs the same version-or-publish process as a pus
 ## License
 
 AGPL-3.0-only.
+
+## Viewport positioning
+
+`useViewportPosition` is a controlled, headless hook for floating surfaces. It maps normalized
+coordinates (`0` = leading edge, `1` = trailing edge) onto the available travel of the **whole
+surface**, accounting for its size and four optional insets. It returns `position` in CSS pixels
+and `toNormalizedPosition(point)` for converting a dragged top-left position back into state.
+
+```tsx
+const [location, setLocation] = useState({ x: 1, y: 1 });
+const { position, toNormalizedPosition } = useViewportPosition({
+  position: location,
+  viewport: { width: viewportWidth, height: viewportHeight },
+  size: { width: surfaceWidth, height: surfaceHeight },
+  insets: { top: 12, right: 12, bottom: bottomSafeArea + 12, left: 12 },
+});
+// Apply to a surface in the same viewport-local coordinate system:
+const style = { position: 'fixed' as const, left: position.x, top: position.y };
+// In your drag handler, subtract the pointer's grab offset before converting:
+const moveTo = (left: number, top: number) =>
+  setLocation(toNormalizedPosition({ x: left, y: top }));
+```
+
+The caller measures viewport and surface sizes, updates them on resize or content changes, and
+owns focus, persistence and safe-area measurement. Optional gesture bindings handle pointer and
+keyboard movement as described below. Keep normalized state
+when dimensions change to preserve relative placement. This hook reads no DOM or browser globals
+and supports server rendering. For a visual viewport, supply its width/height and translate its
+offset consistently in both rendering and pointer input; document coordinates cannot be mixed
+with viewport-local coordinates. Transformed fixed-position containing blocks need the same care.
+
+Inputs are CSS pixels except normalized coordinates. Normalized values clamp to `[0, 1]`;
+non-finite values fall back to zero, and negative sizes/insets clamp to zero. If the surface or
+insets cannot fit, that axis pins to its leading inset (limited to the viewport extent), with
+unavoidable overflow; inverse conversion returns zero on an axis with no travel.
+`calculateViewportPosition` and `normalizeViewportPosition` expose the same geometry without React.
+
+### Pointer and keyboard gestures
+
+Pass `onComplete(nextPosition)` to store the normalized result once per completed gesture.
+The hook previews movement locally; the caller must accept the completed value into controlled
+`position`. Optional inputs are `locked` (default false), `threshold` (6 CSS pixels),
+`keyboardStep` (10 pixels) and `fineKeyboardStep` (1 pixel with Shift).
+
+Spread `bindings` onto a dedicated focusable handle, using `tabIndex={0}`, an accessible name
+and `style={{ touchAction: 'none' }}`. Put the returned pixel `position` on the entire surface;
+the handle need not be its top-left corner. Bindings ignore events from handle descendants and
+non-primary/non-left pointers. They use pointer capture, preserve the grab offset and activate
+only **above** the threshold. Pointer release completes once; pointercancel, lost capture,
+Escape, `cancel()` and unmount roll back without completion. A completed drag suppresses its
+pointer-generated click, while a subthreshold press retains normal activation.
+
+Arrow keys preview movement with repeat support; Shift selects the fine step. The first arrow
+keyup or blur completes the keyboard sequence once. Escape cancels. After Escape, `cancel()`
+or locking, movement remains suppressed until all held arrow keys are released; only a fresh
+press can start another sequence. Repeats arriving without an active sequence are ignored. Modified browser shortcuts
+(Alt/Ctrl/Meta) pass through. Locking cancels any in-flight gesture and blocks pointer/keyboard
+movement; unlocking permits new gestures. `moving` reports an active preview. Resize and inset
+updates reproject without completion, and a collapsed axis retains its normalized coordinate
+during gestures. The hook installs no global listeners and performs no focus movement.
+
+```tsx
+const { position, bindings, moving, cancel } = useViewportPosition({
+  position: location, viewport, size, insets, locked,
+  onComplete: setLocation,
+});
+// <button {...bindings} style={{ touchAction: 'none' }} aria-label="Move panel">Move</button>
+// Position the containing surface with position.x / position.y; render moving if useful.
+```
