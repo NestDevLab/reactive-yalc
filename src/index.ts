@@ -16,3 +16,6 @@ export {
 
 export { ConversationMessage, ConversationSurface } from './conversation.js';
 export type { ConversationMessageProps, ConversationSurfaceProps } from './conversation.js';
+
+export { calculateViewportPosition, normalizeViewportPosition, useViewportPosition } from './viewport-position.js';
+export type { ViewportPoint, ViewportSize, ViewportInsets, ViewportPositionOptions } from './viewport-position.js';
