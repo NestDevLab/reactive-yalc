@@ -2,9 +2,9 @@
   "changed_refs": [
     "refs/heads/pr/viewport-positioning"
   ],
-  "claimed_at": "2026-12-08T19:42:45+00:00",
+  "claimed_at": "2026-12-08T20:29:20+00:00",
   "coordination_id": "default",
-  "operation_token": "aa2eac3c-12d8-434e-9af9-238e1ccf19bb",
+  "operation_token": "6c4395f5-56fe-4efe-9771-05f046b5bf5b",
   "publication_scope": "stack:viewport-positioning",
   "source_ref": "refs/heads/pr/viewport-positioning",
   "syncwheel_version": "0.53.20"
