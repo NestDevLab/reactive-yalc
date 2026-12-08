@@ -132,3 +132,17 @@ test('latest measurements and completion callback are used and subscriptions uns
   assert.deepEqual(newer, [{ x: 0.525, y: 0.5 }]); assert.equal(s.completed.length, 0);
   off(); const count = updates; s.store.cancel(); assert.equal(updates, count);
 });
+
+
+test('a new descendant press is not suppressed after a canceled or completed drag', () => {
+  for (const end of ['onPointerCancel', 'onLostPointerCapture', 'onKeyDown', 'onPointerUp']) {
+    const s = setup(); s.send('onPointerDown'); s.send('onPointerMove', { clientX: 150 });
+    s.send(end, { key: 'Escape', clientX: 150 });
+    const child = {};
+    s.send('onPointerDown', { target: child });
+    const click = s.send('onClickCapture', { target: child });
+    assert.equal(click.defaultPrevented, false, end);
+    assert.equal(click.stopped, undefined, end);
+    assert.equal(s.captured(), null);
+  }
+});

@@ -57,6 +57,8 @@ export function createViewportInteraction(initial: ViewportPositionOptions) {
   };
   const bindings: Bindings = {
     onPointerDown(event) {
+      // A fresh primary press ends suppression from the previous gesture, even on a descendant.
+      if (!gesture && event.isPrimary && event.button === 0) suppressClick = false;
       if (options.locked || gesture || event.defaultPrevented || !event.isPrimary || event.button !== 0 ||
           event.target !== event.currentTarget) return;
       suppressClick = false;
