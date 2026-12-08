@@ -1,4 +1,5 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { createViewportInteraction } from './viewport-interaction.js';
 
 export interface ViewportPoint { x: number; y: number }
 export interface ViewportSize { width: number; height: number }
@@ -10,6 +11,13 @@ export interface ViewportPositionOptions {
   viewport: ViewportSize;
   size: ViewportSize;
   insets?: ViewportInsets;
+  locked?: boolean;
+  /** Movement must exceed this CSS pixel distance; defaults to 6. */
+  threshold?: number;
+  keyboardStep?: number;
+  fineKeyboardStep?: number;
+  /** One normalized position per completed gesture; never called on cancel or resize. */
+  onComplete?: (position: ViewportPoint) => void;
 }
 
 const finite = (value: number, fallback = 0) => Number.isFinite(value) ? value : fallback;
@@ -52,9 +60,13 @@ export function normalizeViewportPosition(
   };
 }
 
-/** Headless, controlled positioning. Measurements and interaction belong to the caller. */
+/** Headless controlled positioning with optional pointer and keyboard gesture bindings. */
 export function useViewportPosition(options: ViewportPositionOptions) {
   const { viewport, size, insets } = options;
+  const [interaction] = useState(() => createViewportInteraction(options));
+  const preview = useSyncExternalStore(interaction.subscribe, interaction.getSnapshot, () => null);
+  useLayoutEffect(() => interaction.configure(options));
+  useEffect(() => () => interaction.cancel(), [interaction]);
   const toNormalizedPosition = useCallback(
     (point: ViewportPoint) => normalizeViewportPosition(point, {
       viewport: { width: viewport.width, height: viewport.height },
@@ -64,5 +76,12 @@ export function useViewportPosition(options: ViewportPositionOptions) {
     [viewport.width, viewport.height, size.width, size.height,
       insets?.top, insets?.right, insets?.bottom, insets?.left],
   );
-  return { position: calculateViewportPosition(options), toNormalizedPosition };
+  const normalized = options.locked ? options.position : preview ?? options.position;
+  return {
+    position: calculateViewportPosition({ ...options, position: normalized }),
+    toNormalizedPosition,
+    bindings: interaction.bindings,
+    moving: !options.locked && preview !== null,
+    cancel: interaction.cancel,
+  };
 }
