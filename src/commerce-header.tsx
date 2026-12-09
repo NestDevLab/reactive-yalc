@@ -21,7 +21,7 @@ export function SegmentedLocaleSwitch({ options, value, label, onChange }: Segme
           key={option.code}
           type="button"
           lang={option.code}
-          aria-label={option.label}
+          aria-label={option.shortLabel === option.label ? option.label : `${option.shortLabel} — ${option.label}`}
           aria-pressed={option.code === value}
           onClick={() => onChange(option.code)}
         >

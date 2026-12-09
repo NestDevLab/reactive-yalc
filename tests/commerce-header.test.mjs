@@ -20,7 +20,7 @@ test('renders a controlled group with language labels and the chosen value', () 
   const buttons = group.props.children.map((button) => button.props);
   assert.deepEqual(buttons.map(({ lang }) => lang), ['en', 'nl']);
   assert.deepEqual(buttons.map((button) => button['aria-pressed']), [false, true]);
-  assert.equal(buttons[1]['aria-label'], 'Nederlands');
+  assert.equal(buttons[1]['aria-label'], 'NL — Nederlands');
   assert.equal(buttons[1].children, 'NL');
   buttons[0].onClick();
   assert.deepEqual(values, ['en']);
