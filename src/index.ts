@@ -19,3 +19,6 @@ export type { ConversationMessageProps, ConversationSurfaceProps } from './conve
 
 export { calculateViewportPosition, normalizeViewportPosition, useViewportPosition } from './viewport-position.js';
 export type { ViewportPoint, ViewportSize, ViewportInsets, ViewportPositionOptions } from './viewport-position.js';
+
+export { CommerceHeader, SegmentedLocaleSwitch } from './commerce-header.js';
+export type { CommerceHeaderProps, HeaderLocaleOption, SegmentedLocaleSwitchProps } from './commerce-header.js';
