@@ -475,6 +475,9 @@
 .ryl-header-languages > button[aria-pressed='true'] {
   background: var(--ryl-header-selected-background, var(--ryl-accent, #2a6fa9));
   color: var(--ryl-header-selected-text, var(--ryl-on-accent, white));
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 2px;
 }
 
 .ryl-commerce-header :is(a, button):focus-visible,
