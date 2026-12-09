@@ -32,12 +32,16 @@ export function SegmentedLocaleSwitch({ options, value, label, onChange }: Segme
   );
 }
 
+type CommerceHeaderBrand = {
+  label: string;
+  image: string;
+} & (
+  | { href: string; onActivate?: never; disabled?: never }
+  | { href?: never; onActivate: () => void; disabled?: boolean }
+);
+
 export interface CommerceHeaderProps {
-  brand: {
-    href: string;
-    label: string;
-    image: string;
-  };
+  brand: CommerceHeaderBrand;
   scale?: 'compact' | 'touch';
   context?: ReactNode;
   search?: ReactNode;
@@ -53,12 +57,23 @@ export function CommerceHeader({
   languages,
   trailing,
 }: CommerceHeaderProps) {
+  const image = <img src={brand.image} alt="" />;
   return (
     <header className="ryl-commerce-header" data-scale={scale}>
       <div className="ryl-commerce-header-row">
-        <a className="ryl-commerce-brand" href={brand.href} aria-label={brand.label}>
-          <img src={brand.image} alt="" />
-        </a>
+        {brand.href !== undefined ? (
+          <a className="ryl-commerce-brand" href={brand.href} aria-label={brand.label}>{image}</a>
+        ) : (
+          <button
+            className="ryl-commerce-brand"
+            type="button"
+            aria-label={brand.label}
+            onClick={brand.onActivate}
+            disabled={brand.disabled}
+          >
+            {image}
+          </button>
+        )}
         {context && <div className="ryl-commerce-context">{context}</div>}
         <div className="ryl-commerce-actions">
           {search}

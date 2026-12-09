@@ -431,6 +431,17 @@
   max-width: 100%;
 }
 
+button.ryl-commerce-brand {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+button.ryl-commerce-brand:disabled {
+  cursor: default;
+}
+
 .ryl-commerce-brand img {
   display: block;
   width: 100%;

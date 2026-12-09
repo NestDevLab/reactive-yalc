@@ -44,3 +44,22 @@ test('both scales keep the same slots and the trailing action can be absent', ()
   assert.equal(trailing, undefined);
   assert.equal(compact.props.children.props.children[2].props.children[2], 'Account');
 });
+
+test('a brand action can return home without navigating and can be disabled', () => {
+  let activations = 0;
+  const brand = {
+    image: '/logo.svg',
+    label: 'Home',
+    onActivate: () => { activations += 1; },
+  };
+  const [action] = CommerceHeader({ brand, languages }).props.children.props.children;
+  assert.equal(action.type, 'button');
+  assert.equal(action.props.type, 'button');
+  assert.equal(action.props.href, undefined);
+  assert.equal(action.props['aria-label'], 'Home');
+  action.props.onClick();
+  assert.equal(activations, 1);
+
+  const [disabled] = CommerceHeader({ brand: { ...brand, disabled: true }, languages }).props.children.props.children;
+  assert.equal(disabled.props.disabled, true);
+});
