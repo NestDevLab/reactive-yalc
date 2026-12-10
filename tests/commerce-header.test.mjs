@@ -45,6 +45,18 @@ test('both scales keep the same slots and the trailing action can be absent', ()
   assert.equal(compact.props.children.props.children[2].props.children[2], 'Account');
 });
 
+test('wraps zero in the context slot and omits the slot when context is absent', () => {
+  const brand = { href: '/shop', image: '/logo.svg', label: 'Shop' };
+  const getContext = (context) => CommerceHeader({ brand, context, languages }).props.children.props.children[1];
+
+  const zero = getContext(0);
+  assert.equal(zero.props.className, 'ryl-commerce-context');
+  assert.equal(zero.props.children, 0);
+  for (const context of [undefined, null, false, true, '']) {
+    assert.equal(getContext(context), false);
+  }
+});
+
 test('a brand action can return home without navigating and can be disabled', () => {
   let activations = 0;
   const brand = {

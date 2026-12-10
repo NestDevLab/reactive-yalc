@@ -58,6 +58,7 @@ export function CommerceHeader({
   trailing,
 }: CommerceHeaderProps) {
   const image = <img src={brand.image} alt="" />;
+  const hasContext = context != null && typeof context !== 'boolean' && context !== '';
   return (
     <header className="ryl-commerce-header" data-scale={scale}>
       <div className="ryl-commerce-header-row">
@@ -74,7 +75,7 @@ export function CommerceHeader({
             {image}
           </button>
         )}
-        {context && <div className="ryl-commerce-context">{context}</div>}
+        {hasContext && <div className="ryl-commerce-context">{context}</div>}
         <div className="ryl-commerce-actions">
           {search}
           <SegmentedLocaleSwitch {...languages} />
