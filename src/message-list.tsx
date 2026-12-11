@@ -40,6 +40,7 @@ function nearBottom(transcript: HTMLElement) {
 
 type TranscriptSnapshot = {
   following: boolean;
+  focusTranscript: boolean;
   anchor?: { key: string; top: number };
 };
 
@@ -51,6 +52,7 @@ export class MessageList extends Component<MessageListProps, {
 }> {
   state = { showJump: false, announcement: '', announcementId: 0 };
   private list = createRef<HTMLDivElement>();
+  private loadOlderButton = createRef<HTMLButtonElement>();
   private transcript: HTMLElement | null = null;
   private lastScrollTop = 0;
   private restoredPosition?: ChatReadingPosition | null;
@@ -96,18 +98,22 @@ export class MessageList extends Component<MessageListProps, {
 
   getSnapshotBeforeUpdate(): TranscriptSnapshot | null {
     if (!this.transcript || !this.list.current) return null;
-    if (nearBottom(this.transcript)) return { following: true };
+    const button = this.loadOlderButton.current;
+    const focusTranscript = !this.props.hasOlder && button !== null && button.ownerDocument.activeElement === button;
+    if (nearBottom(this.transcript)) return { following: true, focusTranscript };
     const top = this.transcript.getBoundingClientRect().top;
     const visible = this.visibleRow(top);
     const key = visible?.getAttribute('data-message-key');
     return {
       following: false,
+      focusTranscript,
       anchor: key && visible ? { key, top: visible.getBoundingClientRect().top - top } : undefined,
     };
   }
 
   componentDidUpdate(previous: MessageListProps, _state: typeof this.state, snapshot: TranscriptSnapshot | null) {
     if (!this.transcript || !snapshot) return;
+    if (snapshot.focusTranscript) this.transcript.focus({ preventScroll: true });
     if (this.props.restorePosition === undefined) this.restoredPosition = undefined;
     if (!this.restoreReadingPosition()) {
       if (snapshot.following) {
@@ -169,7 +175,7 @@ export class MessageList extends Component<MessageListProps, {
     return (
       <>
         {hasOlder && (
-          <button type="button" className="ryl-chat-load-older" aria-disabled={loading} onClick={() => {
+          <button ref={this.loadOlderButton} type="button" className="ryl-chat-load-older" aria-disabled={loading} onClick={() => {
             if (!loading) onLoadOlder();
           }}>{loading ? labels.loadingOlder : labels.loadOlder}</button>
         )}

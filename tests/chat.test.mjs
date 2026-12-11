@@ -87,7 +87,7 @@ function fixture(overrides = {}, initialView = {}) {
 }
 
 const rootNode = document.querySelector('#root');
-const button = (label) => Array.from(rootNode.querySelectorAll('button')).find((node) => node.textContent === label);
+const button = (label, container = rootNode) => Array.from(container.querySelectorAll('button')).find((node) => node.textContent === label);
 const activity = () => rootNode.querySelector('[data-activity]')?.getAttribute('data-activity');
 const rows = () => Array.from(rootNode.querySelectorAll('[data-message-key]'));
 const text = () => rootNode.querySelector('textarea');
@@ -95,10 +95,10 @@ const click = (label) => act(async () => {
   assert.ok(button(label), `Missing button: ${label}`);
   button(label).click();
 });
-const type = (value) => act(async () => {
+const type = (value, input = text()) => act(async () => {
   const descriptor = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
-  descriptor.set.call(text(), value);
-  text().dispatchEvent(new window.Event('input', { bubbles: true }));
+  descriptor.set.call(input, value);
+  input.dispatchEvent(new window.Event('input', { bubbles: true }));
 });
 const key = (options = {}) => act(async () => text().dispatchEvent(new window.KeyboardEvent('keydown', {
   key: 'Enter', bubbles: true, cancelable: true, ...options,
@@ -117,8 +117,8 @@ const transfer = (kind, files) => act(async () => {
   (kind === 'paste' ? text() : rootNode.querySelector('form')).dispatchEvent(event);
 });
 
-async function mount(t, gateway, props = {}) {
-  const root = createRoot(rootNode);
+async function mount(t, gateway, props = {}, container = rootNode) {
+  const root = createRoot(container);
   let live = true;
   let client = 0;
   let current = {
@@ -388,6 +388,22 @@ test('uses the opaque cursor once, preserves the visible anchor, deduplicates hi
   assert.equal(geometry.top, 320);
 });
 
+for (const moveFocus of [false, true]) {
+  test(`finishing history ${moveFocus ? 'leaves focus on the composer' : 'moves focus from Load older to the transcript'}`, async (t) => {
+    const page = deferred();
+    const f = fixture({ history: () => page.promise }, { olderCursor: 'older', messages: [message('recent')] });
+    await mount(t, f.gateway);
+    button('Load older').focus();
+    await click('Load older');
+    assert.equal(document.activeElement, button('Loading older'));
+    if (moveFocus) text().focus();
+    await act(async () => page.resolve({ messages: [message('older')], olderCursor: null }));
+    assert.equal(button('Load older'), undefined);
+    const expectedFocus = moveFocus ? text() : rootNode.querySelector('[aria-label="History"]');
+    assert.ok(document.activeElement === expectedFocus, 'Focus should stay in the conversation');
+  });
+}
+
 function mockScrollGeometry(t, rowHeight = () => 40) {
   let top = 0;
   const proto = window.HTMLElement.prototype;
@@ -459,12 +475,14 @@ test('restores a draft and a paged reading anchor in another surface', async (t)
   assert.equal(text().value, 'Finish this draft');
   assert.match(rootNode.textContent, /Select file again: notes.txt/);
   assert.equal(button('Send').disabled, true);
-  assert.deepEqual(values.get(key), {
-    draft: { text: 'Finish this draft', attachments: [{
+  const { revision, ...draft } = values.get(key).draft;
+  assert.equal(typeof revision, 'string');
+  assert.deepEqual(draft, {
+    text: 'Finish this draft', attachments: [{
       name: pending.name, mediaType: pending.type, size: pending.size, lastModified: pending.lastModified,
-    }] },
-    readingPosition: { messageId: '2', offset: -5 },
+    }],
   });
+  assert.deepEqual(values.get(key).readingPosition, { messageId: '2', offset: -5 });
   assert.deepEqual(history, [{ before: 'opaque older', limit: 50 }]);
   assert.equal(geometry.top, 65);
   await act(async () => second.push({ type: 'messages', messages: [message('11')] }));
@@ -493,6 +511,75 @@ test('reloads a shared draft when a surface kept mounted becomes active again', 
   await surface.render({ stateActive: true });
   assert.equal(text().value, 'Second surface');
 });
+
+for (const scenario of [
+  'next surface opens after acknowledgment',
+  'next surface already restored the draft',
+  'next surface is still restoring the draft',
+  'next surface edits the draft',
+]) {
+  test(`reconciles an acknowledged send after a surface switch when the ${scenario}`, async (t) => {
+    const values = createMemoryChatStateStore();
+    const restore = deferred();
+    let waitForRestore = false;
+    const store = {
+      async get(key) {
+        const saved = structuredClone(values.get(key));
+        if (waitForRestore) {
+          waitForRestore = false;
+          await restore.promise;
+        }
+        return saved;
+      },
+      set: async (key, update) => values.set(key, structuredClone(update)),
+    };
+    const stateKey = { conversationId: 'thread', sessionKey: 'session' };
+    const readingPosition = { messageId: 'recent', offset: 0 };
+    values.set(stateKey, { readingPosition });
+    const send = deferred();
+    const requests = [];
+    const first = fixture({ send: (_id, request) => { requests.push(request); return send.promise; } });
+    const a = await mount(t, first.gateway, { stateStore: store });
+    await type('Submitted draft');
+    await click('Send');
+    assert.equal(requests.length, 1);
+    await a.render({ stateActive: false });
+
+    const posted = message('posted', 'Submitted draft', { clientMessageId: requests[0].clientMessageId });
+    const second = fixture({ send: async (_id, request) => { requests.push(request); return { state: 'pending' }; } },
+      { messages: [posted] });
+    const container = document.body.appendChild(document.createElement('div'));
+    t.after(() => container.remove());
+    const acknowledge = () => act(async () => send.resolve({ state: 'posted', message: posted }));
+    if (scenario === 'next surface opens after acknowledgment') await acknowledge();
+    waitForRestore = scenario === 'next surface is still restoring the draft';
+    await mount(t, second.gateway, { stateStore: store, createClientMessageId: () => 'second-surface-send' }, container);
+    const input = container.querySelector('textarea');
+    if (scenario === 'next surface is still restoring the draft') {
+      assert.equal(waitForRestore, false);
+      assert.equal(input.value, '');
+      await acknowledge();
+      await act(async () => restore.resolve());
+    } else if (scenario !== 'next surface opens after acknowledgment') {
+      assert.equal(input.value, 'Submitted draft');
+      if (scenario === 'next surface edits the draft') {
+        await type('Newer edit', input);
+        await type('Submitted draft', input);
+      }
+      await acknowledge();
+    }
+
+    const newerEdit = scenario === 'next surface edits the draft';
+    const expected = newerEdit ? 'Submitted draft' : '';
+    assert.equal(text().value, '');
+    assert.equal(input.value, expected);
+    assert.equal(values.get(stateKey).draft.text, expected);
+    assert.deepEqual(values.get(stateKey).readingPosition, readingPosition);
+    assert.equal(button('Send', container).disabled, !newerEdit);
+    if (!newerEdit) await act(async () => button('Send', container).click());
+    assert.equal(requests.length, 1);
+  });
+}
 
 test('keeps sending when the state store throws or rejects', async (t) => {
   const f = fixture();
