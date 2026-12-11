@@ -395,7 +395,7 @@ for (const moveFocus of [false, true]) {
     await mount(t, f.gateway);
     button('Load older').focus();
     await click('Load older');
-    assert.equal(document.activeElement, button('Loading older'));
+    assert.ok(document.activeElement === button('Loading older'), 'Focus should stay on Load older while loading');
     if (moveFocus) text().focus();
     await act(async () => page.resolve({ messages: [message('older')], olderCursor: null }));
     assert.equal(button('Load older'), undefined);
