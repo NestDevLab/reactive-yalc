@@ -1,20 +1,20 @@
 {
   "changed_refs": {
-    "refs/heads/pr/portable-chat": "5f673f106c034b78482c23905a25ed7cca8c830b"
+    "refs/heads/pr/portable-chat": "9e73f259457072603dea04e97cff57dc2a4ae9fd"
   },
   "claims": {
     "refs/heads/main-integration": "62bebd812807c25c6dac258e186d7fa607a118fc",
     "refs/heads/pr/conversation-surface": "c809d631b10e7beec0703e13947390054017d7d8",
-    "refs/heads/pr/portable-chat": "87665d60a94ffc1307aeb7578f47ed3f4afa8bd5",
+    "refs/heads/pr/portable-chat": "1a256e25c37d50073b1c2efe2555614697462c6f",
     "refs/heads/pr/viewport-positioning": "6e3f77725f4801fac828482d5edc64b9a62518a6"
   },
   "coordination_id": "default",
-  "created_at": "2026-12-11T18:51:04+00:00",
+  "created_at": "2026-12-11T23:15:36+00:00",
   "installation_id": "e83434d1-e09b-4dd1-8bdf-a5f7970573c6",
   "managed_refs": {
     "refs/heads/main-integration": "8dd2b329f6253f37db963a98876c7c761ab40057",
     "refs/heads/pr/conversation-surface": "2175b255bc3c3950e896818a5409ae145a2db305",
-    "refs/heads/pr/portable-chat": "5f673f106c034b78482c23905a25ed7cca8c830b",
+    "refs/heads/pr/portable-chat": "9e73f259457072603dea04e97cff57dc2a4ae9fd",
     "refs/heads/pr/viewport-positioning": "aedcc18dfb909be5df789905f69705d67252c971"
   },
   "manifest": {
@@ -56,7 +56,8 @@
         "branch": "pr/portable-chat",
         "commits": [
           "70f7c1b50b27b3fbb1fbb8ffaf0f78fe0cc0472c",
-          "5f673f106c034b78482c23905a25ed7cca8c830b"
+          "5f673f106c034b78482c23905a25ed7cca8c830b",
+          "9e73f259457072603dea04e97cff57dc2a4ae9fd"
         ],
         "id": "portable-chat",
         "integration_branch": "main-integration",
@@ -98,10 +99,10 @@
     "version": 2
   },
   "manifest_digest": "3c12729fad35569535888e7113e63f59e2e544c6c88707f58039a0febf8b0486",
-  "operation_token": "1d46dcbe-05f7-451a-bdc3-76e377dea006",
-  "parent_state": "a5d2646f165e538496edfe92fbe75067b9006df5",
+  "operation_token": "a4864648-e92e-464e-b66c-d3f9bd86d18e",
+  "parent_state": "57ee669da0b24f0598680db88b969348ce3d6ec8",
   "projection_status": "partial",
-  "publication_id": "e3da4ec9-4add-4be2-8544-ca05af63b6df",
+  "publication_id": "9b472d68-d3b5-4868-94cd-80f2d26b8680",
   "publication_scope": "stack:portable-chat",
   "schema_version": 2,
   "syncwheel_version": "0.53.20",
