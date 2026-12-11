@@ -5,6 +5,7 @@ import type { ComposerLabels, ComposerProps } from './chat-controls.js';
 import type { ChatActivity, ChatDraft, ChatGateway, ChatMessage } from './chat-gateway.js';
 import { ChatSession, initialChatState } from './chat-session.js';
 import type { AttachmentIssue, AttachmentLimits, ChatAccessHandler, ChatOperation } from './chat-session.js';
+import type { ChatStateStore } from './chat-state-store.js';
 import { ConversationSurface } from './conversation.js';
 import { MessageList } from './message-list.js';
 import type { MessageListLabels } from './message-list.js';
@@ -22,6 +23,7 @@ export interface ChatPanelLabels extends MessageListLabels, ComposerLabels {
   downloadAttachment: (name: string) => string;
   downloadingAttachment: (name: string) => string;
   attachmentIssues: Record<AttachmentIssue, string>;
+  reattachAttachment?: (name: string) => string;
   errors: Record<ChatOperation | 'session-expired' | 'forbidden', string>;
 }
 
@@ -30,6 +32,10 @@ export type ChatPanelProps<Context = unknown> = Omit<HTMLAttributes<HTMLElement>
   conversationId: string;
   /** Change this opaque key when the authenticated identity or grant changes. */
   sessionKey: string;
+  /** Share the same store between surfaces that display this conversation. */
+  stateStore?: ChatStateStore;
+  /** False for an inactive surface kept mounted by the host. Defaults to true. */
+  stateActive?: boolean;
   labels: ChatPanelLabels;
   attachmentLimits?: AttachmentLimits;
   pageSize?: number;
@@ -55,7 +61,7 @@ function AttachmentPreview({ file }: { file: File }) {
 }
 
 function ChatPanelSession<Context>({
-  gateway, conversationId, sessionKey: _sessionKey, labels, attachmentLimits, pageSize, enterKey,
+  gateway, conversationId, sessionKey, stateStore, stateActive = true, labels, attachmentLimits, pageSize, enterKey,
   createClientMessageId, prepareDraft, onSessionExpired, onForbidden, formatTime, renderMarkdown,
   headerActions, className, ...props
 }: ChatPanelProps<Context>) {
@@ -67,14 +73,21 @@ function ChatPanelSession<Context>({
     options.current = { attachmentLimits, pageSize, createClientMessageId, prepareDraft, onSessionExpired, onForbidden };
   });
   useLayoutEffect(() => {
-    const current = new ChatSession(gateway, conversationId, () => options.current, setState);
+    const persistence = stateStore && { store: stateStore, key: { conversationId, sessionKey } };
+    const current = new ChatSession(gateway, conversationId, () => options.current, setState, persistence);
     session.current = current;
     void current.connect();
     return () => {
       current.dispose();
       session.current = null;
     };
-  }, [gateway, conversationId]);
+  }, [gateway, conversationId, sessionKey, stateStore]);
+  useLayoutEffect(() => {
+    session.current?.setPersistenceActive(stateActive);
+  }, [gateway, conversationId, sessionKey, stateStore, stateActive]);
+  useEffect(() => {
+    session.current?.restoreOlderPosition();
+  }, [state]);
 
   const { view, draft, error, downloading } = state;
   const denied = error === 'session-expired' || error === 'forbidden';
@@ -122,7 +135,8 @@ function ChatPanelSession<Context>({
           value={draft.text}
           onChange={edit}
           onSubmit={() => void session.current?.send()}
-          canSubmit={canWrite && Boolean(draft.text.trim() || draft.attachments.length)}
+          canSubmit={canWrite && Boolean(draft.text.trim() || draft.attachments.length)
+            && draft.attachments.every(({ file }) => file)}
           busy={state.sending}
           disabled={view?.permissions?.write === false}
           error={composerError}
@@ -132,11 +146,11 @@ function ChatPanelSession<Context>({
             ? view.capabilities.imageMediaTypes.join(',') : undefined}
           attachments={draft.attachments.length > 0 && (
             <ul className="ryl-chat-attachments" role="list">
-              {draft.attachments.map(({ file, id }) => (
+              {draft.attachments.map(({ file, id, metadata: { name } }) => (
                 <li key={id}>
-                  <AttachmentPreview file={file} />
-                  <span>{file.name}</span>
-                  <button type="button" onClick={() => removeFile(id)}>{labels.removeAttachment(file.name)}</button>
+                  {file && <AttachmentPreview file={file} />}
+                  <span>{file ? name : labels.reattachAttachment?.(name) ?? `Select file again: ${name}`}</span>
+                  <button type="button" onClick={() => removeFile(id)}>{labels.removeAttachment(name)}</button>
                 </li>
               ))}
             </ul>
@@ -155,6 +169,8 @@ function ChatPanelSession<Context>({
           transcriptRef={transcript}
           messages={state.messages}
           viewerId={view.viewerId}
+          restorePosition={state.restorePosition}
+          onReadingPositionChange={stateStore && ((position) => session.current?.recordReadingPosition(position))}
           hasOlder={state.olderCursor !== null}
           historyState={state.loadingOlder ? 'loading' : historyError ? 'error' : 'idle'}
           historyError={historyError}
@@ -196,8 +212,10 @@ function ChatPanelSession<Context>({
 }
 
 export function ChatPanel<Context>(props: ChatPanelProps<Context>) {
-  const { conversationId, sessionKey, gateway } = props;
-  const [identity, setIdentity] = useState({ gateway, generation: 0 });
-  if (identity.gateway !== gateway) setIdentity({ gateway, generation: identity.generation + 1 });
+  const { conversationId, sessionKey, gateway, stateStore } = props;
+  const [identity, setIdentity] = useState({ gateway, stateStore, generation: 0 });
+  if (identity.gateway !== gateway || identity.stateStore !== stateStore) {
+    setIdentity({ gateway, stateStore, generation: identity.generation + 1 });
+  }
   return <ChatPanelSession key={JSON.stringify([conversationId, sessionKey, identity.generation])} {...props} />;
 }

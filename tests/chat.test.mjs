@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { act, createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  CHAT_GATEWAY_VERSION, ChatActivityBadge, ChatGatewayError, ChatPanel, ParticipantList,
+  CHAT_GATEWAY_VERSION, ChatActivityBadge, ChatGatewayError, ChatPanel, ParticipantList, createMemoryChatStateStore,
 } from '../dist/index.js';
 
 const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
@@ -388,7 +388,7 @@ test('uses the opaque cursor once, preserves the visible anchor, deduplicates hi
   assert.equal(geometry.top, 320);
 });
 
-function mockScrollGeometry(t) {
+function mockScrollGeometry(t, rowHeight = () => 40) {
   let top = 0;
   const proto = window.HTMLElement.prototype;
   const rect = (y, height) => ({ top: y, bottom: y + height, height });
@@ -397,15 +397,15 @@ function mockScrollGeometry(t) {
     Object.defineProperty(proto, name, { configurable: true, ...callback });
     t.after(() => original ? Object.defineProperty(proto, name, original) : delete proto[name]);
   };
-  get('scrollHeight', { get: () => rows().length * 40 });
-  get('clientHeight', { get: () => 40 });
+  get('scrollHeight', { get: () => rows().length * rowHeight() });
+  get('clientHeight', { get: rowHeight });
   get('scrollTop', {
     get: () => top,
-    set: (value) => { top = Math.max(0, Math.min(value, rows().length * 40 - 40)); },
+    set: (value) => { top = Math.max(0, Math.min(value, (rows().length - 1) * rowHeight())); },
   });
   t.mock.method(proto, 'getBoundingClientRect', function () {
     const index = rows().indexOf(this);
-    return rect(index < 0 ? 0 : index * 40 - top, 40);
+    return rect(index < 0 ? 0 : index * rowHeight() - top, rowHeight());
   });
   return {
     get top() { return top; },
@@ -418,6 +418,115 @@ function mockScrollGeometry(t) {
     },
   };
 }
+
+test('restores a draft and a paged reading anchor in another surface', async (t) => {
+  const values = createMemoryChatStateStore();
+  const write = deferred();
+  const store = {
+    get: (key) => values.get(key),
+    async set(key, patch) {
+      await write.promise;
+      values.set(key, structuredClone(patch));
+    },
+  };
+  const key = { conversationId: 'thread', sessionKey: 'session' };
+  let rowHeight = 40;
+  const geometry = mockScrollGeometry(t, () => rowHeight);
+  const messages = Array.from({ length: 10 }, (_, n) => message(String(n + 1)));
+  const first = fixture({}, { messages: messages.slice(0, 5) });
+  const a = await mount(t, first.gateway, { stateStore: store });
+  const pending = file('notes.txt', 12);
+  await type('Finish this draft');
+  await pick([pending]);
+  await geometry.scrollTo(45);
+  await a.unmount();
+
+  const history = [];
+  const sent = [];
+  const second = fixture({
+    history: async (_id, query) => {
+      history.push(query);
+      return { messages: messages.slice(0, 5), olderCursor: null };
+    },
+    send: async (_id, request) => { sent.push(request); return { state: 'pending' }; },
+  }, { messages: messages.slice(5), olderCursor: 'opaque older' });
+  rowHeight = 60;
+  const b = await mount(t, second.gateway, { stateStore: store });
+  assert.equal(text().value, '');
+  assert.equal(geometry.top, 240);
+
+  await act(async () => write.resolve());
+  assert.equal(text().value, 'Finish this draft');
+  assert.match(rootNode.textContent, /Select file again: notes.txt/);
+  assert.equal(button('Send').disabled, true);
+  assert.deepEqual(values.get(key), {
+    draft: { text: 'Finish this draft', attachments: [{
+      name: pending.name, mediaType: pending.type, size: pending.size, lastModified: pending.lastModified,
+    }] },
+    readingPosition: { messageId: '2', offset: -5 },
+  });
+  assert.deepEqual(history, [{ before: 'opaque older', limit: 50 }]);
+  assert.equal(geometry.top, 65);
+  await act(async () => second.push({ type: 'messages', messages: [message('11')] }));
+  assert.equal(geometry.top, 65);
+  await pick([pending]);
+  assert.doesNotMatch(rootNode.textContent, /Select file again/);
+  await click('Send');
+  assert.deepEqual(sent[0].attachments, [pending]);
+  assert.deepEqual(values.get(key).draft, { text: '', attachments: [] });
+  assert.deepEqual(values.get(key).readingPosition, { messageId: '2', offset: -5 });
+
+  await b.render({ conversationId: 'another thread' });
+  assert.equal(geometry.top, 240);
+  await b.render({ conversationId: 'thread', sessionKey: 'new grant' });
+  assert.equal(geometry.top, 240);
+});
+
+test('reloads a shared draft when a surface kept mounted becomes active again', async (t) => {
+  const store = createMemoryChatStateStore();
+  const key = { conversationId: 'thread', sessionKey: 'session' };
+  const f = fixture();
+  const surface = await mount(t, f.gateway, { stateStore: store });
+  await type('First surface');
+  await surface.render({ stateActive: false });
+  store.set(key, { draft: { text: 'Second surface', attachments: [] } });
+  await surface.render({ stateActive: true });
+  assert.equal(text().value, 'Second surface');
+});
+
+test('keeps sending when the state store throws or rejects', async (t) => {
+  const f = fixture();
+  const sent = [];
+  f.gateway.send = async (_id, request) => { sent.push(request.text); return { state: 'pending' }; };
+  const store = {
+    get() { throw new Error('Read failed'); },
+    set(_key, update) {
+      if (update.draft.text) return Promise.reject(new Error('Write rejected'));
+      throw new Error('Write failed');
+    },
+  };
+  await mount(t, f.gateway, { stateStore: store });
+  await type('Deliver this');
+  await click('Send');
+  assert.deepEqual(sent, ['Deliver this']);
+  assert.equal(text().value, '');
+  assert.equal(rootNode.querySelector('[role="alert"]'), null);
+});
+
+test('keeps edits and scroll made while the state store is reading', async (t) => {
+  const read = deferred();
+  const geometry = mockScrollGeometry(t);
+  const f = fixture({}, { messages: ['1', '2', '3', '4', '5'].map((id) => message(id)) });
+  await mount(t, f.gateway, { stateStore: { get: () => read.promise, set() {} } });
+  await type('New draft');
+  await geometry.scrollTo(45);
+  await act(async () => read.resolve({
+    draft: { text: 'Stale draft', attachments: [] },
+    readingPosition: { messageId: '1', offset: 0 },
+  }));
+  assert.equal(text().value, 'New draft');
+  assert.equal(geometry.top, 45);
+});
 
 for (const count of [63, 123]) {
   test(`backfills a disjoint window of ${count} messages and keeps the reader anchored`, async (t) => {

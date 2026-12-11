@@ -1,3 +1,5 @@
+import { readChatState, writeChatState } from './chat-state-store.js';
+import type { ChatPendingAttachment, ChatReadingPosition, ChatStateKey, ChatStateStore } from './chat-state-store.js';
 import { ChatGatewayError } from './chat-gateway.js';
 import type {
   ChatActivityState, ChatAttachment, ChatDraft, ChatGateway, ChatMessage, ChatMessagePage,
@@ -12,12 +14,12 @@ export interface AttachmentLimits {
 
 export type AttachmentIssue = 'count' | 'file-size' | 'total-size' | 'media-type';
 
-function validateFiles(files: readonly File[], limits: AttachmentLimits, capabilities: ChatProviderCapabilities): AttachmentIssue | undefined {
+function validateAttachments(files: readonly ChatPendingAttachment[], limits: AttachmentLimits, capabilities: ChatProviderCapabilities): AttachmentIssue | undefined {
   if (files.length > limits.maxCount) return 'count';
   if (files.some((file) => file.size > limits.maxFileBytes)) return 'file-size';
   if (files.reduce((total, file) => total + file.size, 0) > limits.maxTotalBytes) return 'total-size';
-  if (files.some((file) => file.type.startsWith('image/')
-    ? !capabilities.imageMediaTypes.includes(file.type)
+  if (files.some((file) => file.mediaType.startsWith('image/')
+    ? !capabilities.imageMediaTypes.includes(file.mediaType)
     : !capabilities.acceptsFiles)) return 'media-type';
 }
 
@@ -35,7 +37,16 @@ interface SessionOptions<Context> {
 }
 
 type SessionMessage = ChatMessage & { local?: true };
-type DraftState = { text: string; attachments: readonly { id: number; file: File }[] };
+type PendingAttachment = { id: number; metadata: ChatPendingAttachment; file?: File };
+type DraftState = { text: string; attachments: readonly PendingAttachment[] };
+
+function attachmentMetadata({ name, type, size, lastModified }: File): ChatPendingAttachment {
+  return { name, mediaType: type, size, lastModified };
+}
+
+function matchesAttachment(a: ChatPendingAttachment, b: ChatPendingAttachment) {
+  return a.name === b.name && a.mediaType === b.mediaType && a.size === b.size && a.lastModified === b.lastModified;
+}
 
 type SessionState = {
   view: ChatView | null;
@@ -47,6 +58,7 @@ type SessionState = {
   interrupting: boolean;
   downloading: { messageId: string; attachmentId: string } | null;
   draft: DraftState;
+  restorePosition?: ChatReadingPosition | null;
   attachmentIssue?: AttachmentIssue;
   error?: ChatOperation | 'session-expired' | 'forbidden';
 };
@@ -101,6 +113,12 @@ export class ChatSession<Context> {
   private historyGeneration = 0;
   private stoppedTurnId?: string;
   private nextAttachmentId = 0;
+  private persistenceActive = true;
+  private persistenceGeneration = 0;
+  private restoreStarted = false;
+  private draftRevision = 0;
+  private readingRevision = 0;
+  private restoreCursors = new Set<string>();
   private retry?: { draft: DraftState; request: ChatSendRequest<Context> };
   private urls = new Map<string, ReturnType<typeof setTimeout>>();
 
@@ -109,6 +127,7 @@ export class ChatSession<Context> {
     private id: string,
     private options: () => SessionOptions<Context>,
     private update: (state: SessionState) => void,
+    private persistence?: { store: ChatStateStore; key: ChatStateKey },
   ) {}
 
   dispose() {
@@ -126,8 +145,83 @@ export class ChatSession<Context> {
     this.update(this.state);
   }
 
+  private replaceDraft(draft: DraftState, patch: Partial<SessionState> = {}, persist = true) {
+    if (this.scope.signal.aborted) return;
+    this.draftRevision++;
+    this.patch({ ...patch, draft });
+    if (persist && this.persistence && this.persistenceActive) {
+      const { store, key } = this.persistence;
+      writeChatState(store, key, {
+        draft: { text: draft.text, attachments: draft.attachments.map(({ metadata }) => metadata) },
+      });
+    }
+  }
+
+  setPersistenceActive(active: boolean) {
+    if (!this.persistence || active === this.persistenceActive) return;
+    this.persistenceActive = active;
+    this.persistenceGeneration++;
+    this.restoreStarted = false;
+    this.restoreCursors.clear();
+    this.patch({ restorePosition: undefined });
+    if (active && this.state.view) void this.restoreSurfaceState();
+  }
+
+  private async restoreSurfaceState() {
+    if (!this.persistence || !this.persistenceActive || this.restoreStarted) return;
+    this.restoreStarted = true;
+    const { store, key } = this.persistence;
+    const { draftRevision, readingRevision, persistenceGeneration } = this;
+    const saved = await readChatState(store, key);
+    if (!saved || this.scope.signal.aborted || persistenceGeneration !== this.persistenceGeneration) return;
+    if (saved.draft && this.draftRevision === draftRevision && !this.state.sending
+      && (persistenceGeneration > 0 || draftRevision === 0)) {
+      const current = [...this.state.draft.attachments];
+      const attachments = saved.draft.attachments.map((metadata) => {
+        const index = current.findIndex((item) => matchesAttachment(item.metadata, metadata));
+        if (index >= 0) return current.splice(index, 1)[0];
+        return { id: ++this.nextAttachmentId, metadata };
+      });
+      // Keep the draft identity used by send retries when its contents match.
+      if (saved.draft.text !== this.state.draft.text || attachments.length !== this.state.draft.attachments.length
+        || attachments.some((item, index) => item !== this.state.draft.attachments[index])) {
+        this.edit({ text: saved.draft.text, attachments }, false);
+      }
+    }
+    if (this.readingRevision === readingRevision) this.patch({ restorePosition: saved.readingPosition });
+  }
+
+  recordReadingPosition(position: ChatReadingPosition | null) {
+    if (!this.persistence || !this.persistenceActive || !this.state.view || this.scope.signal.aborted) return;
+    this.readingRevision++;
+    if (this.state.restorePosition !== undefined) this.patch({ restorePosition: undefined });
+    const { store, key } = this.persistence;
+    writeChatState(store, key, { readingPosition: position });
+  }
+
+  restoreOlderPosition() {
+    const { restorePosition, olderCursor, messages, loadingOlder, error } = this.state;
+    if (!restorePosition || olderCursor === null || loadingOlder || error === 'history'
+      || messages.some((message) => !isLocal(message) && message.id === restorePosition.messageId)) return;
+    if (this.restoreCursors.has(olderCursor)) {
+      this.patch({ restorePosition: undefined });
+      return;
+    }
+    this.restoreCursors.add(olderCursor);
+    void this.loadOlder();
+  }
+
+  private clearSentDraft(draft: DraftState, patch: Partial<SessionState> = {}) {
+    if (this.state.draft === draft) this.replaceDraft(emptyDraft, patch);
+    else this.patch(patch);
+  }
+
   private deny(code: 'session-expired' | 'forbidden', operation: ChatOperation) {
-    this.patch({ ...initialChatState, attachmentIssue: undefined, error: code });
+    this.patch({ ...initialChatState, attachmentIssue: undefined, restorePosition: undefined, error: code });
+    if (this.persistence) {
+      const { store, key } = this.persistence;
+      writeChatState(store, key, { draft: { text: '', attachments: [] }, readingPosition: null });
+    }
     this.retry = undefined;
     this.dispose();
     const options = this.options();
@@ -196,6 +290,7 @@ export class ChatSession<Context> {
         this.historyGeneration++;
         this.patch({ view: { ...view, ...this.afterStop(view) }, olderCursor: page.olderCursor, loadingOlder: false });
         this.acceptMessages(this.withLocalMessages(page.messages));
+        void this.restoreSurfaceState();
         operation = 'stream';
         if (!await this.listen(view.updatesCursor)) break;
       }
@@ -249,9 +344,8 @@ export class ChatSession<Context> {
     if (retry && messages.some((message) => !isLocal(message)
       && message.clientMessageId === retry.request.clientMessageId)) {
       this.retry = undefined;
-      this.patch({
+      this.clearSentDraft(retry.draft, {
         messages,
-        draft: this.state.draft === retry.draft ? emptyDraft : this.state.draft,
         error: this.state.error === 'send' ? undefined : this.state.error,
       });
     } else {
@@ -277,40 +371,43 @@ export class ChatSession<Context> {
     }
   }
 
-  edit(draft: DraftState) {
+  edit(draft: DraftState, persist = true) {
     const retryId = this.retry?.request.clientMessageId;
     this.retry = undefined;
-    this.patch({
-      draft,
+    this.replaceDraft(draft, {
       messages: retryId ? this.state.messages.filter((message) => !isLocal(message) || message.clientMessageId !== retryId)
         : this.state.messages,
       attachmentIssue: undefined,
       error: this.state.error === 'send' ? undefined : this.state.error,
-    });
+    }, persist);
   }
 
   addFiles(files: readonly File[]) {
     const { draft, view } = this.state;
     const limits = this.options().attachmentLimits;
     if (!files.length || !view || view.permissions?.write === false || !limits) return;
-    const combined = [...draft.attachments.map(({ file }) => file), ...files];
-    const attachmentIssue = validateFiles(combined, limits, view.capabilities);
+    const attachments = [...draft.attachments];
+    for (const file of files) {
+      const metadata = attachmentMetadata(file);
+      const index = attachments.findIndex((item) => !item.file && matchesAttachment(item.metadata, metadata));
+      if (index >= 0) attachments[index] = { ...attachments[index], file };
+      else attachments.push({ id: ++this.nextAttachmentId, metadata, file });
+    }
+    const attachmentIssue = validateAttachments(attachments.map(({ metadata }) => metadata), limits, view.capabilities);
     if (attachmentIssue) this.patch({ attachmentIssue });
-    else this.edit({
-      ...draft,
-      attachments: [...draft.attachments, ...files.map((file) => ({ file, id: ++this.nextAttachmentId }))],
-    });
+    else this.edit({ ...draft, attachments });
   }
 
   async send() {
     const { draft, view, sending } = this.state;
     if (!view?.connected || view.permissions?.write === false || sending || this.scope.signal.aborted) return;
     const { text } = draft;
-    const attachments = draft.attachments.map(({ file }) => file);
+    const attachments = draft.attachments.flatMap(({ file }) => file ? [file] : []);
+    if (attachments.length !== draft.attachments.length) return;
     if (!text.trim() && !attachments.length) return;
     const limits = this.options().attachmentLimits;
     if (attachments.length) {
-      const issue = limits ? validateFiles(attachments, limits, view.capabilities) : 'media-type';
+      const issue = limits ? validateAttachments(draft.attachments.map(({ metadata }) => metadata), limits, view.capabilities) : 'media-type';
       if (issue) {
         this.patch({ attachmentIssue: issue });
         return;
@@ -351,8 +448,7 @@ export class ChatSession<Context> {
       this.retry = undefined;
       // A stream upsert may already have supplied a fresher canonical message.
       const canonical = this.canonicalFor(request.clientMessageId);
-      this.patch({
-        draft: this.state.draft === draft ? emptyDraft : this.state.draft,
+      this.clearSentDraft(draft, {
         messages: !canonical && result.state === 'posted'
           ? mergeMessages(this.state.messages, [{ ...result.message, clientMessageId: request.clientMessageId }])
           : this.state.messages,
@@ -366,7 +462,7 @@ export class ChatSession<Context> {
       }
       if (request && this.canonicalFor(request.clientMessageId)) {
         this.retry = undefined;
-        if (this.state.draft === draft) this.patch({ draft: emptyDraft });
+        this.clearSentDraft(draft);
         return;
       }
       if (request && this.state.draft === draft) this.retry = { draft, request };

@@ -2,6 +2,7 @@ import { Component, createRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { ConversationMessage } from './conversation.js';
 import type { ChatMessage, ChatMessageState } from './chat-gateway.js';
+import type { ChatReadingPosition } from './chat-state-store.js';
 
 export interface MessageListLabels {
   loadOlder: string;
@@ -20,6 +21,8 @@ export interface MessageListProps {
   renderBody?: (message: ChatMessage) => ReactNode;
   renderActions?: (message: ChatMessage) => ReactNode;
   viewerId?: string;
+  restorePosition?: ChatReadingPosition | null;
+  onReadingPositionChange?: (position: ChatReadingPosition | null) => void;
   hasOlder: boolean;
   onLoadOlder: () => void;
   historyState?: 'idle' | 'loading' | 'error';
@@ -49,12 +52,42 @@ export class MessageList extends Component<MessageListProps, {
   state = { showJump: false, announcement: '', announcementId: 0 };
   private list = createRef<HTMLDivElement>();
   private transcript: HTMLElement | null = null;
+  private lastScrollTop = 0;
+  private restoredPosition?: ChatReadingPosition | null;
+
+  private visibleRow(top: number) {
+    return Array.from(this.list.current?.children ?? [])
+      .find((row) => row.getBoundingClientRect().bottom > top && row.hasAttribute('data-message-key'));
+  }
+
+  private restoreReadingPosition() {
+    const { restorePosition } = this.props;
+    if (!this.transcript || restorePosition === undefined || restorePosition === this.restoredPosition) return false;
+    if (restorePosition === null) {
+      this.transcript.scrollTop = this.transcript.scrollHeight;
+    } else {
+      const row = Array.from(this.list.current?.children ?? [])
+        .find((item) => item.getAttribute('data-reading-message-id') === restorePosition.messageId);
+      if (!row) return false;
+      this.moveToAnchor(row, restorePosition.offset);
+    }
+    this.restoredPosition = restorePosition;
+    return true;
+  }
+
+  private moveToAnchor(row: Element, offset: number) {
+    if (this.transcript) this.transcript.scrollTop +=
+      row.getBoundingClientRect().top - this.transcript.getBoundingClientRect().top - offset;
+  }
 
   componentDidMount() {
     // The parent transcript ref may be attached after this descendant's layout lifecycle.
     this.transcript = this.props.transcriptRef.current ?? this.list.current?.parentElement ?? null;
     this.transcript?.addEventListener('scroll', this.onScroll, { passive: true });
-    this.jumpToLatest();
+    if (this.transcript && !this.restoreReadingPosition()) {
+      this.transcript.scrollTop = this.transcript.scrollHeight;
+    }
+    this.updateScrollState();
   }
 
   componentWillUnmount() {
@@ -65,7 +98,7 @@ export class MessageList extends Component<MessageListProps, {
     if (!this.transcript || !this.list.current) return null;
     if (nearBottom(this.transcript)) return { following: true };
     const top = this.transcript.getBoundingClientRect().top;
-    const visible = Array.from(this.list.current.children).find((row) => row.getBoundingClientRect().bottom > top);
+    const visible = this.visibleRow(top);
     const key = visible?.getAttribute('data-message-key');
     return {
       following: false,
@@ -75,15 +108,17 @@ export class MessageList extends Component<MessageListProps, {
 
   componentDidUpdate(previous: MessageListProps, _state: typeof this.state, snapshot: TranscriptSnapshot | null) {
     if (!this.transcript || !snapshot) return;
-    if (snapshot.following) {
-      this.transcript.scrollTop = this.transcript.scrollHeight;
-    } else if (snapshot.anchor) {
-      const row = Array.from(this.list.current?.children ?? [])
-        .find((item) => item.getAttribute('data-message-key') === snapshot.anchor?.key);
-      if (row) this.transcript.scrollTop +=
-        row.getBoundingClientRect().top - this.transcript.getBoundingClientRect().top - snapshot.anchor.top;
+    if (this.props.restorePosition === undefined) this.restoredPosition = undefined;
+    if (!this.restoreReadingPosition()) {
+      if (snapshot.following) {
+        this.transcript.scrollTop = this.transcript.scrollHeight;
+      } else if (snapshot.anchor) {
+        const row = Array.from(this.list.current?.children ?? [])
+          .find((item) => item.getAttribute('data-message-key') === snapshot.anchor?.key);
+        if (row) this.moveToAnchor(row, snapshot.anchor.top);
+      }
     }
-    this.onScroll();
+    this.updateScrollState();
     if (previous.messages === this.props.messages || !this.props.labels.newMessages) return;
     const previousKeys = new Set(previous.messages.map(messageKey));
     let lastKnown = this.props.messages.length - 1;
@@ -95,16 +130,34 @@ export class MessageList extends Component<MessageListProps, {
     }
   }
 
-  private onScroll = () => {
+  private updateScrollState() {
     if (!this.transcript) return;
+    this.lastScrollTop = this.transcript.scrollTop;
     const showJump = !nearBottom(this.transcript);
     if (showJump !== this.state.showJump) this.setState({ showJump });
+  }
+
+  private onScroll = () => {
+    const transcript = this.transcript;
+    if (!transcript || transcript.scrollTop === this.lastScrollTop) return;
+    this.updateScrollState();
+    const onChange = this.props.onReadingPositionChange;
+    if (!onChange || transcript.clientHeight === 0) return;
+    if (nearBottom(transcript)) {
+      onChange(null);
+      return;
+    }
+    const top = transcript.getBoundingClientRect().top;
+    const row = this.visibleRow(top);
+    const messageId = row?.getAttribute('data-reading-message-id');
+    if (row && messageId != null) onChange({ messageId, offset: row.getBoundingClientRect().top - top });
   };
 
   private jumpToLatest = () => {
     if (!this.transcript) return;
     this.transcript.scrollTop = this.transcript.scrollHeight;
-    this.onScroll();
+    this.updateScrollState();
+    this.props.onReadingPositionChange?.(null);
   };
 
   render() {
@@ -127,6 +180,9 @@ export class MessageList extends Component<MessageListProps, {
             <ConversationMessage
               key={messageKey(message)}
               data-message-key={messageKey(message)}
+              data-reading-message-id={this.props.onReadingPositionChange || this.props.restorePosition
+                ? 'local' in message ? undefined : message.id
+                : undefined}
               data-message-state={message.state}
               alignment={message.authorId === viewerId && message.role === 'user' ? 'end' : 'start'}
               metadata={(

@@ -112,6 +112,15 @@ import '@reactive-yalc/ui/styles.css';
   host context and receives the session's abort signal. Bound any slow capture
   in that callback. The panel retains the resulting request for an explicit
   retry of the same draft.
+- To keep a draft and reading position across surfaces on one device, pass a shared
+  `stateStore` and use the same `conversationId` and `sessionKey`. Create one
+  `createMemoryChatStateStore()` per host session or supply synchronous or
+  asynchronous `get` and `set` methods. Merge the fields supplied to `set`
+  into the saved state. Set `stateActive` to false for an inactive surface that
+  stays mounted. The panel reads state when a surface becomes active and can
+  load older pages to find the saved message. The store receives attachment
+  metadata only. In a new surface, reselect or remove restored attachments
+  before sending. Use `labels.reattachAttachment` to localize that prompt.
 - Supply localized labels, participant identities, and an optional Markdown
   renderer that handles untrusted text. The default renders plain text.
   `permissions.approve` is available to the host. The panel displays the

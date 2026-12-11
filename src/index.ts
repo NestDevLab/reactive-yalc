@@ -35,3 +35,8 @@ export type { MessageListLabels, MessageListProps } from './message-list.js';
 export { ChatPanel } from './chat-panel.js';
 export type { ChatPanelLabels, ChatPanelProps } from './chat-panel.js';
 export type { AttachmentIssue, AttachmentLimits, ChatAccessHandler, ChatOperation } from './chat-session.js';
+
+export { createMemoryChatStateStore } from './chat-state-store.js';
+export type {
+  ChatPendingAttachment, ChatReadingPosition, ChatStateKey, ChatStateStore, ChatSurfaceState,
+} from './chat-state-store.js';
