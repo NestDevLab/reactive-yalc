@@ -73,6 +73,55 @@ Brand through existing `--ryl-surface`, `--ryl-text`, `--ryl-border`, `--ryl-mut
 | `--ryl-message-background`, `--ryl-message-text` | Start-aligned messages |
 | `--ryl-message-end-background`, `--ryl-message-end-text` | End-aligned messages |
 
+## Chat components
+
+Use `ChatPanel` for a complete conversation, or compose `MessageList`, `Composer`,
+`ParticipantList` and `StatusBadge` with `ConversationSurface`. Pass the same
+`transcriptRef` to the surface and message list when composing them directly.
+
+```tsx
+import { ChatPanel } from '@reactive-yalc/ui';
+import '@reactive-yalc/ui/styles.css';
+
+<ChatPanel
+  gateway={gateway}
+  conversationId={selectedConversationId}
+  sessionKey={accessGeneration}
+  labels={labels}
+  attachmentLimits={attachmentLimits}
+  renderMarkdown={renderSanitizedMarkdown}
+  onSessionExpired={handleSessionExpired}
+  onForbidden={handleAccessRevoked}
+/>
+```
+
+- Implement `ChatGateway` with `version: CHAT_GATEWAY_VERSION`. Authorize each
+  operation in the adapter or service. Map expired sessions and forbidden
+  operations to the corresponding `ChatGatewayError` codes. The panel aborts
+  the session, clears protected content and calls the host on either access
+  failure. Change the opaque `sessionKey` when identity or grants change,
+  and keep the gateway instance stable within that scope.
+- Return chronological pages and a snapshot checkpoint. Stream ordered upserts
+  after that checkpoint with stable message IDs and include the originating
+  `clientMessageId` when confirming a send. A stream reset or explicit Reconnect
+  reads a fresh view and fills any intervening history before opening the stream.
+  Match repeated client IDs to the same submission on the service.
+- Pass inclusive file limits in bytes and a count. The adapter receives browser
+  `File` objects and owns upload preparation and service validation. Downloads are
+  requested by message and attachment ID. Optional `prepareDraft` supplies typed
+  host context and receives the session's abort signal. Bound any slow capture
+  in that callback. The panel retains the resulting request for an explicit
+  retry of the same draft.
+- Supply localized labels, participant identities, and an optional Markdown
+  renderer that handles untrusted text. The default renders plain text.
+  `permissions.approve` is available to the host. The panel displays the
+  awaiting-approval state and exposes an interrupt action for the active turn.
+- The panel uses desktop Enter to send and coarse-pointer Enter for a newline.
+  Set `enterKey` to override that choice or to enable Ctrl/Cmd+Enter. Set
+  `--ryl-conversation-width` and `--ryl-conversation-height` for the host's layout,
+  and use `--ryl-chat-padding`, `--ryl-chat-gap`, and the shared surface and status
+  color tokens to style the panel.
+
 ## Boundaries
 
 - Put reusable components here, abstracted and generalized as much as possible.
