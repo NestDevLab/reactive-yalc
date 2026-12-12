@@ -116,13 +116,16 @@ import '@reactive-yalc/ui/styles.css';
   `stateStore` and use the same `conversationId` and `sessionKey`. Create one
   `createMemoryChatStateStore()` per host session or supply synchronous or
   asynchronous `get` and `set` methods. Merge the fields supplied to `set`
-  into the saved state and preserve the draft's `revision` and `clientMessageId`
-  when present. A submitted draft is blocked while its send is in flight and
-  cleared when the gateway confirms it. The exact prepared request, including
+  into the saved state and preserve the draft's `revision`, `clientMessageId`,
+  and `submittedPayload` when present. A submitted draft is blocked while its
+  send is in flight. The exact prepared request, including
   its files and context, is held in memory for retries from surfaces sharing
   that store. The host's storage adapter receives only attachment metadata.
   If a submitted draft is restored without its prepared request, the panel
   shows that delivery is uncertain and offers an explicit send with a new ID.
+  Edits keep that choice in place until the gateway confirms the original ID.
+  Confirmation clears a draft that matches the submitted payload and preserves
+  any different edits as a new draft.
   Use `labels.retryUnavailable` and `labels.sendAsNewMessage` to localize this
   flow. Reselect or remove restored attachments whose files are unavailable.
   Use `labels.reattachAttachment` to localize that prompt. Set `stateActive` to

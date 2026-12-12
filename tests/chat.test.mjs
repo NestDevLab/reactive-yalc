@@ -720,7 +720,9 @@ test('requires an explicit fresh send when the prepared request was lost', async
   const second = fixture({ send: async (_id, request) => { requests.push(request); return { state: 'pending' }; } });
   await mount(t, second.gateway, { stateStore: restoredStore, prepareDraft });
   assert.equal(text().value, 'Try again');
-  assert.match(rootNode.querySelector('[role="alert"]').textContent, /may have been sent/);
+  await type('Try againx');
+  await type('Try again');
+  assert.match(rootNode.querySelector('[role="alert"]')?.textContent ?? '', /may have been sent/);
   assert.equal(button('Send').disabled, true);
   await click('Send');
   await key();
@@ -735,6 +737,46 @@ test('requires an explicit fresh send when the prepared request was lost', async
   assert.equal(text().value, '');
   assert.equal(rootNode.querySelector('[role="alert"]'), null);
 });
+
+for (const undo of [true, false]) {
+  test(`reconciles an unresolved submission after ${undo ? 'editing and undoing the edit' : 'writing a new draft'}`, async (t) => {
+    const stateKey = { conversationId: 'thread', sessionKey: 'session' };
+    const store = createMemoryChatStateStore();
+    const submitted = { text: 'Submitted draft', attachments: [], clientMessageId: 'submitted' };
+    store.set(stateKey, { draft: submitted });
+    const requests = [];
+    const posted = message('posted', submitted.text, {
+      role: 'user', authorId: 'human', clientMessageId: submitted.clientMessageId,
+    });
+    const f = fixture({
+      history: async () => ({ messages: [posted], olderCursor: null }),
+      send: async (_id, request) => { requests.push(request); return { state: 'pending' }; },
+    }, { olderCursor: 'older', messages: [message('recent')] });
+    const props = { stateStore: store };
+    const surface = await mount(t, f.gateway, props);
+    await type('A newer draft');
+    if (undo) await type(submitted.text);
+    const editedText = text().value;
+    if (!undo) {
+      await surface.unmount();
+      await mount(t, f.gateway, props);
+    }
+    assert.equal(text().value, editedText);
+    assert.equal(button('Send').disabled, true);
+    assert.equal(button('Send as new message').disabled, false);
+    await click('Load older');
+
+    assert.equal(rows()[0].querySelector('.ryl-chat-text').textContent, submitted.text);
+    assert.equal(text().value, undo ? '' : editedText);
+    assert.equal(store.get(stateKey).draft.text, text().value);
+    assert.equal(store.get(stateKey).draft.clientMessageId, undefined);
+    assert.equal(button('Send as new message'), undefined);
+    assert.equal(button('Send').disabled, undo);
+    await key();
+    assert.deepEqual(requests.map(({ clientMessageId, text }) => ({ clientMessageId, text })),
+      undo ? [] : [{ clientMessageId: 'client-1', text: editedText }]);
+  });
+}
 
 test('keeps sending when the state store throws or rejects', async (t) => {
   const f = fixture();

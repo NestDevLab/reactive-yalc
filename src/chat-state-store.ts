@@ -19,13 +19,18 @@ export interface ChatReadingPosition {
   readonly offset: number;
 }
 
-interface StoredChatDraft {
+interface StoredChatPayload {
   readonly text: string;
   readonly attachments: readonly ChatPendingAttachment[];
+}
+
+interface StoredChatDraft extends StoredChatPayload {
   /** Preserve this opaque revision when saving and restoring a draft. */
   readonly revision?: string;
   /** Preserve the gateway identity when saving and restoring a submitted draft. */
   readonly clientMessageId?: string;
+  /** Preserve the submitted payload while edits to an unconfirmed draft are stored. */
+  readonly submittedPayload?: StoredChatPayload;
 }
 
 export interface ChatSurfaceState {
@@ -50,10 +55,25 @@ export function matchesChatAttachment(a: ChatPendingAttachment, b: ChatPendingAt
   return a.name === b.name && a.mediaType === b.mediaType && a.size === b.size && a.lastModified === b.lastModified;
 }
 
-export function matchesChatDraft(a: StoredChatDraft | undefined, b: StoredChatDraft) {
-  return a !== undefined && a.revision === b.revision && a.text === b.text
+function matchesChatPayload(a: StoredChatPayload, b: StoredChatPayload) {
+  return a.text === b.text
     && a.attachments.length === b.attachments.length
     && a.attachments.every((file, index) => matchesChatAttachment(file, b.attachments[index]));
+}
+
+export function matchesChatDraft(a: StoredChatDraft | undefined, b: StoredChatDraft) {
+  return a !== undefined && a.revision === b.revision && matchesChatPayload(a, b);
+}
+
+export function matchesAcknowledgedChatDraft(current: StoredChatDraft | undefined, submitted: StoredChatDraft) {
+  if (current?.clientMessageId && current.clientMessageId === submitted.clientMessageId
+    && (current.submittedPayload || submitted.submittedPayload)) return true;
+  return !submitted.submittedPayload && matchesChatDraft(current, submitted);
+}
+
+export function draftAfterChatAcknowledgment(draft: StoredChatDraft): StoredChatDraft | undefined {
+  const { clientMessageId, submittedPayload, ...current } = draft;
+  if (submittedPayload && !matchesChatPayload(current, submittedPayload)) return current;
 }
 
 export function createMemoryChatStateStore(): ChatStateStore {
@@ -143,7 +163,8 @@ export function beginChatDraftSubmission(store: ChatStateStore, key: ChatStateKe
       const prepared = { draft: submitted, request };
       requests.set(clientMessageId, prepared);
       saved = submitted;
-      updateMatchingDraft(store, key, draft, submitted, () => {
+      updateStoredDraft(store, key, (current) => {
+        if (matchesChatDraft(current, draft)) return submitted;
         if (requests.get(clientMessageId) === prepared) requests.delete(clientMessageId);
       });
     },
@@ -177,20 +198,24 @@ export function acknowledgeChatDraft(store: ChatStateStore, key: ChatStateKey, d
       if (matchesChatDraft(prepared.draft, draft)) requests.delete(id);
     }
   }
-  updateMatchingDraft(store, key, draft, emptyStoredDraft);
+  updateStoredDraft(store, key, (current) => {
+    if (current && matchesAcknowledgedChatDraft(current, draft)) {
+      return draftAfterChatAcknowledgment(current) ?? emptyStoredDraft;
+    }
+  });
   notifyDraft(store, key, draft, 'acknowledged');
 }
 
-function updateMatchingDraft(
-  store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft, next: StoredChatDraft, onMismatch?: () => void,
+function updateStoredDraft(
+  store: ChatStateStore, key: ChatStateKey, update: (current?: StoredChatDraft) => StoredChatDraft | undefined,
 ) {
   queueChatStateWrite(store, key, () => {
-    const updateIfMatching = (saved: ChatSurfaceState | undefined) => {
-      if (matchesChatDraft(saved?.draft, draft)) return store.set(key, { draft: next });
-      onMismatch?.();
+    const updateDraft = (saved: ChatSurfaceState | undefined) => {
+      const next = update(saved?.draft);
+      if (next) return store.set(key, { draft: next });
     };
     const saved = store.get(key);
-    return saved && 'then' in saved ? saved.then(updateIfMatching) : updateIfMatching(saved);
+    return saved && 'then' in saved ? saved.then(updateDraft) : updateDraft(saved);
   });
 }
 

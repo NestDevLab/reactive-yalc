@@ -1,6 +1,6 @@
 import {
-  acknowledgeChatDraft, beginChatDraftSubmission, matchesChatAttachment, matchesChatDraft, onChatDraftChange,
-  pendingChatDraft, preparedChatDraft, readChatState, writeChatState,
+  acknowledgeChatDraft, beginChatDraftSubmission, draftAfterChatAcknowledgment, matchesAcknowledgedChatDraft,
+  matchesChatAttachment, matchesChatDraft, onChatDraftChange, pendingChatDraft, preparedChatDraft, readChatState, writeChatState,
 } from './chat-state-store.js';
 import type {
   ChatPendingAttachment, ChatReadingPosition, ChatStateKey, ChatStateStore, ChatSurfaceState,
@@ -72,6 +72,11 @@ type SessionState = {
 
 const emptyDraft: DraftState = { text: '', attachments: [] };
 
+function acknowledgedDraft(draft: DraftState): DraftState {
+  const saved = draft.saved && draftAfterChatAcknowledgment(draft.saved);
+  return saved ? { text: draft.text, attachments: draft.attachments, saved } : emptyDraft;
+}
+
 export const initialChatState: SessionState = {
   view: null,
   messages: [],
@@ -140,13 +145,14 @@ export class ChatSession<Context> {
     if (persistence) {
       this.unsubscribeDraftChanges = onChatDraftChange(persistence.store, persistence.key, (saved, status) => {
         const { draft } = this.state;
-        if (!matchesChatDraft(draft.saved, saved)) return;
         if (status === 'acknowledged') {
-          this.edit(emptyDraft, false);
-        } else if (saved.clientMessageId && this.canonicalFor(saved.clientMessageId)) {
-          this.clearSentDraft(draft);
-        } else {
-          this.patch({ draft: this.withSubmission(draft, saved, status === 'pending') });
+          if (matchesAcknowledgedChatDraft(draft.saved, saved)) this.edit(acknowledgedDraft(draft), false);
+        } else if (matchesChatDraft(draft.saved, saved)) {
+          if (saved.clientMessageId && this.canonicalFor(saved.clientMessageId)) {
+            this.clearSentDraft(draft);
+          } else {
+            this.patch({ draft: this.withSubmission(draft, saved, status === 'pending') });
+          }
         }
       });
     }
@@ -193,19 +199,18 @@ export class ChatSession<Context> {
     this.scope.signal.removeEventListener('abort', unsubscribe);
     if (!saved || this.scope.signal.aborted || persistenceGeneration !== this.persistenceGeneration) return;
     // An async read can overlap submission or acknowledgment in another surface.
-    const matchingChanges = changes.filter(({ draft }) => matchesChatDraft(saved.draft, draft));
-    const restoredDraft = matchingChanges.some(({ acknowledged }) => acknowledged)
-      ? undefined
-      : matchingChanges.at(-1)?.draft ?? saved.draft;
+    const lastMatchingChange = changes.filter(({ draft }) => matchesChatDraft(saved.draft, draft)).at(-1);
+    const restoredDraft = saved.draft && changes.some(({ draft, acknowledged }) =>
+      acknowledged && matchesAcknowledgedChatDraft(saved.draft, draft))
+      ? draftAfterChatAcknowledgment(saved.draft)
+      : lastMatchingChange?.draft ?? saved.draft;
     if (restoredDraft && this.draftRevision === draftRevision && !this.state.sending
       && (persistenceGeneration > 0 || draftRevision === 0)) {
       const pending = pendingChatDraft(store, key, restoredDraft);
       const draft = pending ?? restoredDraft;
+      this.restoreDraft(draft, Boolean(pending));
       if (draft.clientMessageId && this.canonicalFor(draft.clientMessageId)) {
-        this.edit(emptyDraft, false);
-        acknowledgeChatDraft(store, key, draft);
-      } else {
-        this.restoreDraft(draft, Boolean(pending));
+        this.clearSentDraft(this.state.draft);
       }
     }
     if (this.readingRevision === readingRevision) this.patch({ restorePosition: saved.readingPosition });
@@ -268,7 +273,7 @@ export class ChatSession<Context> {
   }
 
   private clearSentDraft(draft: DraftState, patch: Partial<SessionState> = {}) {
-    this.patch(this.isCurrentDraft(draft) ? { ...patch, draft: emptyDraft } : patch);
+    this.patch(this.isCurrentDraft(draft) ? { ...patch, draft: acknowledgedDraft(this.state.draft) } : patch);
     if (this.persistence && draft.saved) {
       const { store, key } = this.persistence;
       acknowledgeChatDraft(store, key, draft.saved);
@@ -435,10 +440,17 @@ export class ChatSession<Context> {
     const persistence = persist && this.persistenceActive ? this.persistence : undefined;
     if (persist) {
       this.draftRevision++;
-      const { text, attachments } = draft;
-      draft = { text, attachments };
-      if (persistence) {
-        draft.saved = { text, attachments: attachments.map(({ metadata }) => metadata), revision: clientId() };
+      const { text, attachments, saved } = draft;
+      const unresolved = draft.retryUnavailable ? saved : undefined;
+      draft = { text, attachments, ...(unresolved && { retryUnavailable: true }) };
+      if (persistence || unresolved) {
+        draft.saved = {
+          text, attachments: attachments.map(({ metadata }) => metadata), revision: clientId(),
+          ...(unresolved && {
+            clientMessageId: unresolved.clientMessageId,
+            submittedPayload: unresolved.submittedPayload ?? { text: unresolved.text, attachments: unresolved.attachments },
+          }),
+        };
       }
     }
     const retryId = this.retry?.request.clientMessageId;
@@ -506,7 +518,7 @@ export class ChatSession<Context> {
       let clientMessageId = request?.clientMessageId ?? options.createClientMessageId?.() ?? clientId();
       if (submittedId && asNewMessage) {
         if (clientMessageId === submittedId) clientMessageId = clientId();
-        this.edit(draft);
+        this.edit({ text, attachments: draft.attachments });
         draft = this.state.draft;
       }
       if (this.persistence && draft.saved) {
