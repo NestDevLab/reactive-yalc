@@ -22,6 +22,8 @@ interface StoredChatDraft {
   readonly attachments: readonly ChatPendingAttachment[];
   /** Preserve this opaque revision when saving and restoring a draft. */
   readonly revision?: string;
+  /** Preserve the gateway identity when saving and restoring a submitted draft. */
+  readonly clientMessageId?: string;
 }
 
 export interface ChatSurfaceState {
@@ -66,24 +68,58 @@ export function createMemoryChatStateStore(): ChatStateStore {
 // A new surface must observe pending writes from the previous surface. Keep
 // synchronous stores synchronous and order asynchronous writes per conversation.
 const pendingWrites = new WeakMap<ChatStateStore, Map<string, Promise<void>>>();
-type DraftAcknowledgment = (draft: StoredChatDraft) => void;
-const draftListeners = new WeakMap<ChatStateStore, Map<string, Set<DraftAcknowledgment>>>();
+type DraftStatus = 'pending' | 'settled' | 'acknowledged';
+type DraftListener = (draft: StoredChatDraft, status: DraftStatus) => void;
+const draftListeners = new WeakMap<ChatStateStore, Map<string, Set<DraftListener>>>();
+const pendingDrafts = new WeakMap<ChatStateStore, Map<string, Set<StoredChatDraft>>>();
 
-export function onChatDraftAcknowledged(store: ChatStateStore, key: ChatStateKey, listener: DraftAcknowledgment) {
+export function onChatDraftChange(store: ChatStateStore, key: ChatStateKey, listener: DraftListener) {
   const id = storageKey(key);
   let conversations = draftListeners.get(store);
   if (!conversations) {
-    conversations = new Map<string, Set<DraftAcknowledgment>>();
+    conversations = new Map();
     draftListeners.set(store, conversations);
   }
   let listeners = conversations.get(id);
   if (!listeners) {
-    listeners = new Set<DraftAcknowledgment>();
+    listeners = new Set();
     conversations.set(id, listeners);
   }
   listeners.add(listener);
   return () => {
     if (listeners.delete(listener) && !listeners.size) conversations.delete(id);
+  };
+}
+
+function notifyDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft, status: DraftStatus) {
+  draftListeners.get(store)?.get(storageKey(key))?.forEach((listener) => listener(draft, status));
+}
+
+export function pendingChatDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft) {
+  const pending = pendingDrafts.get(store)?.get(storageKey(key));
+  return pending && [...pending].find((submission) => matchesChatDraft(submission, draft));
+}
+
+export function beginChatDraftSubmission(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft, clientMessageId: string) {
+  const id = storageKey(key);
+  let conversations = pendingDrafts.get(store);
+  if (!conversations) {
+    conversations = new Map();
+    pendingDrafts.set(store, conversations);
+  }
+  let submissions = conversations.get(id);
+  if (!submissions) {
+    submissions = new Set();
+    conversations.set(id, submissions);
+  }
+  const submitted = { ...draft, clientMessageId };
+  submissions.add(submitted);
+  updateMatchingDraft(store, key, draft, submitted);
+  notifyDraft(store, key, submitted, 'pending');
+  return () => {
+    submissions.delete(submitted);
+    if (!submissions.size) conversations.delete(id);
+    notifyDraft(store, key, submitted, 'settled');
   };
 }
 
@@ -102,14 +138,18 @@ export function writeChatState(store: ChatStateStore, key: ChatStateKey, update:
 }
 
 export function acknowledgeChatDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft) {
+  updateMatchingDraft(store, key, draft, emptyStoredDraft);
+  notifyDraft(store, key, draft, 'acknowledged');
+}
+
+function updateMatchingDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft, next: StoredChatDraft) {
   queueChatStateWrite(store, key, () => {
-    const clearIfMatching = (saved: ChatSurfaceState | undefined) => {
-      if (matchesChatDraft(saved?.draft, draft)) return store.set(key, { draft: emptyStoredDraft });
+    const updateIfMatching = (saved: ChatSurfaceState | undefined) => {
+      if (matchesChatDraft(saved?.draft, draft)) return store.set(key, { draft: next });
     };
     const saved = store.get(key);
-    return saved && 'then' in saved ? saved.then(clearIfMatching) : clearIfMatching(saved);
+    return saved && 'then' in saved ? saved.then(updateIfMatching) : updateIfMatching(saved);
   });
-  draftListeners.get(store)?.get(storageKey(key))?.forEach((listener) => listener(draft));
 }
 
 function queueChatStateWrite(store: ChatStateStore, key: ChatStateKey, operation: () => void | Promise<void>) {

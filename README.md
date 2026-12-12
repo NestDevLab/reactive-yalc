@@ -116,7 +116,9 @@ import '@reactive-yalc/ui/styles.css';
   `stateStore` and use the same `conversationId` and `sessionKey`. Create one
   `createMemoryChatStateStore()` per host session or supply synchronous or
   asynchronous `get` and `set` methods. Merge the fields supplied to `set`
-  into the saved state. Set `stateActive` to false for an inactive surface that
+  into the saved state and preserve the draft's `revision` and `clientMessageId`
+  when present. A submitted draft is blocked while its send is in flight and
+  cleared when the gateway confirms it. Set `stateActive` to false for an inactive surface that
   stays mounted. The panel reads state when a surface becomes active and can
   load older pages to find the saved message. The store receives attachment
   metadata only. In a new surface, reselect or remove restored attachments

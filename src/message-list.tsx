@@ -99,7 +99,8 @@ export class MessageList extends Component<MessageListProps, {
   getSnapshotBeforeUpdate(): TranscriptSnapshot | null {
     if (!this.transcript || !this.list.current) return null;
     const button = this.loadOlderButton.current;
-    const focusTranscript = !this.props.hasOlder && button !== null && button.ownerDocument.activeElement === button;
+    const root = button?.getRootNode();
+    const focusTranscript = !this.props.hasOlder && !!root && 'activeElement' in root && root.activeElement === button;
     if (nearBottom(this.transcript)) return { following: true, focusTranscript };
     const top = this.transcript.getBoundingClientRect().top;
     const visible = this.visibleRow(top);

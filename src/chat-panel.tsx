@@ -95,7 +95,8 @@ function ChatPanelSession<Context>({
   const attachmentSupport = attachmentLimits && view && view.permissions?.write !== false
     && (view.capabilities.acceptsFiles || view.capabilities.imageMediaTypes.length > 0);
   const canStop = Boolean(canWrite && view?.capabilities.canInterrupt && view.activeTurnId);
-  const activity: ChatActivity = state.sending ? 'sending'
+  const sending = state.sending || Boolean(draft.submissionPending);
+  const activity: ChatActivity = sending ? 'sending'
     : view?.connected ? view.activity : 'unavailable';
   const historyError = error === 'history' ? labels.errors.history : undefined;
   const composerError = state.attachmentIssue ? labels.attachmentIssues[state.attachmentIssue]
@@ -137,7 +138,7 @@ function ChatPanelSession<Context>({
           onSubmit={() => void session.current?.send()}
           canSubmit={canWrite && Boolean(draft.text.trim() || draft.attachments.length)
             && draft.attachments.every(({ file }) => file)}
-          busy={state.sending}
+          busy={sending}
           disabled={view?.permissions?.write === false}
           error={composerError}
           enterKey={enterKey}

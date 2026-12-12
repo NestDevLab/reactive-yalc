@@ -1,5 +1,6 @@
 import {
-  acknowledgeChatDraft, matchesChatAttachment, matchesChatDraft, onChatDraftAcknowledged, readChatState, writeChatState,
+  acknowledgeChatDraft, beginChatDraftSubmission, matchesChatAttachment, matchesChatDraft, onChatDraftChange,
+  pendingChatDraft, readChatState, writeChatState,
 } from './chat-state-store.js';
 import type {
   ChatPendingAttachment, ChatReadingPosition, ChatStateKey, ChatStateStore, ChatSurfaceState,
@@ -42,7 +43,12 @@ interface SessionOptions<Context> {
 
 type SessionMessage = ChatMessage & { local?: true };
 type PendingAttachment = { id: number; metadata: ChatPendingAttachment; file?: File };
-type DraftState = { text: string; attachments: readonly PendingAttachment[]; saved?: ChatSurfaceState['draft'] };
+type DraftState = {
+  text: string;
+  attachments: readonly PendingAttachment[];
+  saved?: ChatSurfaceState['draft'];
+  submissionPending?: boolean;
+};
 
 function attachmentMetadata({ name, type, size, lastModified }: File): ChatPendingAttachment {
   return { name, mediaType: type, size, lastModified };
@@ -120,7 +126,7 @@ export class ChatSession<Context> {
   private readingRevision = 0;
   private restoreCursors = new Set<string>();
   private retry?: { draft: DraftState; request: ChatSendRequest<Context> };
-  private unsubscribeDraftAcknowledged?: () => void;
+  private unsubscribeDraftChanges?: () => void;
   private urls = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(
@@ -131,15 +137,23 @@ export class ChatSession<Context> {
     private persistence?: { store: ChatStateStore; key: ChatStateKey },
   ) {
     if (persistence) {
-      this.unsubscribeDraftAcknowledged = onChatDraftAcknowledged(persistence.store, persistence.key, (draft) => {
-        if (matchesChatDraft(this.state.draft.saved, draft)) this.edit(emptyDraft, false);
+      this.unsubscribeDraftChanges = onChatDraftChange(persistence.store, persistence.key, (saved, status) => {
+        const { draft } = this.state;
+        if (!matchesChatDraft(draft.saved, saved)) return;
+        if (status === 'acknowledged') {
+          this.edit(emptyDraft, false);
+        } else if (saved.clientMessageId && this.canonicalFor(saved.clientMessageId)) {
+          this.clearSentDraft(draft);
+        } else {
+          this.patch({ draft: { ...draft, saved, submissionPending: status === 'pending' } });
+        }
       });
     }
   }
 
   dispose() {
     this.scope.abort();
-    this.unsubscribeDraftAcknowledged?.();
+    this.unsubscribeDraftChanges?.();
     for (const [url, timer] of this.urls) {
       clearTimeout(timer);
       URL.revokeObjectURL(url);
@@ -168,33 +182,45 @@ export class ChatSession<Context> {
     this.restoreStarted = true;
     const { store, key } = this.persistence;
     const { draftRevision, readingRevision, persistenceGeneration } = this;
-    const acknowledged: NonNullable<ChatSurfaceState['draft']>[] = [];
-    const unsubscribe = onChatDraftAcknowledged(store, key, (draft) => acknowledged.push(draft));
+    const changes: { draft: NonNullable<ChatSurfaceState['draft']>; acknowledged: boolean }[] = [];
+    const unsubscribe = onChatDraftChange(store, key, (draft, status) => {
+      changes.push({ draft, acknowledged: status === 'acknowledged' });
+    });
     this.scope.signal.addEventListener('abort', unsubscribe, { once: true });
     const saved = await readChatState(store, key);
     unsubscribe();
     this.scope.signal.removeEventListener('abort', unsubscribe);
     if (!saved || this.scope.signal.aborted || persistenceGeneration !== this.persistenceGeneration) return;
-    // An async restore may have read a draft just before its send was acknowledged.
-    const restoredDraft = acknowledged.some((draft) => matchesChatDraft(saved.draft, draft))
+    // An async read can overlap submission or acknowledgment in another surface.
+    const matchingChanges = changes.filter(({ draft }) => matchesChatDraft(saved.draft, draft));
+    const restoredDraft = matchingChanges.some(({ acknowledged }) => acknowledged)
       ? undefined
-      : saved.draft;
+      : matchingChanges.at(-1)?.draft ?? saved.draft;
     if (restoredDraft && this.draftRevision === draftRevision && !this.state.sending
       && (persistenceGeneration > 0 || draftRevision === 0)) {
-      const current = [...this.state.draft.attachments];
-      const attachments = restoredDraft.attachments.map((metadata) => {
-        const index = current.findIndex((item) => matchesChatAttachment(item.metadata, metadata));
-        if (index >= 0) return current.splice(index, 1)[0];
-        return { id: ++this.nextAttachmentId, metadata };
-      });
-      // Keep the draft object used by send retries when the saved revision and contents match.
-      if (restoredDraft.revision !== this.state.draft.saved?.revision || restoredDraft.text !== this.state.draft.text
-        || attachments.length !== this.state.draft.attachments.length
-        || attachments.some((item, index) => item !== this.state.draft.attachments[index])) {
-        this.edit({ text: restoredDraft.text, attachments, saved: restoredDraft }, false);
+      const pending = pendingChatDraft(store, key, restoredDraft);
+      const draft = pending ?? restoredDraft;
+      if (draft.clientMessageId && this.canonicalFor(draft.clientMessageId)) {
+        this.edit(emptyDraft, false);
+        acknowledgeChatDraft(store, key, draft);
+      } else {
+        this.restoreDraft(draft, Boolean(pending));
       }
     }
     if (this.readingRevision === readingRevision) this.patch({ restorePosition: saved.readingPosition });
+  }
+
+  private restoreDraft(saved: NonNullable<ChatSurfaceState['draft']>, submissionPending: boolean) {
+    const { draft } = this.state;
+    if (matchesChatDraft(draft.saved, saved) && draft.saved?.clientMessageId === saved.clientMessageId
+      && Boolean(draft.submissionPending) === submissionPending) return;
+    const current = [...draft.attachments];
+    const attachments = saved.attachments.map((metadata) => {
+      const index = current.findIndex((item) => matchesChatAttachment(item.metadata, metadata));
+      if (index >= 0) return current.splice(index, 1)[0];
+      return { id: ++this.nextAttachmentId, metadata };
+    });
+    this.edit({ text: saved.text, attachments, saved, submissionPending }, false);
   }
 
   recordReadingPosition(position: ChatReadingPosition | null) {
@@ -217,8 +243,12 @@ export class ChatSession<Context> {
     void this.loadOlder();
   }
 
+  private isCurrentDraft(draft: DraftState) {
+    return this.state.draft === draft || (draft.saved && matchesChatDraft(this.state.draft.saved, draft.saved));
+  }
+
   private clearSentDraft(draft: DraftState, patch: Partial<SessionState> = {}) {
-    this.patch(this.state.draft === draft ? { ...patch, draft: emptyDraft } : patch);
+    this.patch(this.isCurrentDraft(draft) ? { ...patch, draft: emptyDraft } : patch);
     if (this.persistence && draft.saved) {
       const { store, key } = this.persistence;
       acknowledgeChatDraft(store, key, draft.saved);
@@ -349,11 +379,11 @@ export class ChatSession<Context> {
   }
 
   private acceptMessages(messages: readonly SessionMessage[]) {
-    const retry = this.retry;
-    if (retry && messages.some((message) => !isLocal(message)
-      && message.clientMessageId === retry.request.clientMessageId)) {
+    const draft = this.retry?.draft ?? this.state.draft;
+    const clientMessageId = this.retry?.request.clientMessageId ?? draft.saved?.clientMessageId;
+    if (clientMessageId && messages.some((message) => !isLocal(message) && message.clientMessageId === clientMessageId)) {
       this.retry = undefined;
-      this.clearSentDraft(retry.draft, {
+      this.clearSentDraft(draft, {
         messages,
         error: this.state.error === 'send' ? undefined : this.state.error,
       });
@@ -416,12 +446,19 @@ export class ChatSession<Context> {
     }
     const attachmentIssue = validateAttachments(attachments.map(({ metadata }) => metadata), limits, view.capabilities);
     if (attachmentIssue) this.patch({ attachmentIssue });
-    else this.edit({ ...draft, attachments });
+    // Selecting the same files again restores the payload of the existing draft.
+    else this.edit({ ...draft, attachments }, attachments.length !== draft.attachments.length);
   }
 
   async send() {
     const { draft, view, sending } = this.state;
-    if (!view?.connected || view.permissions?.write === false || sending || this.scope.signal.aborted) return;
+    if (!view?.connected || view.permissions?.write === false || sending || draft.submissionPending
+      || this.scope.signal.aborted) return;
+    const submittedId = draft.saved?.clientMessageId;
+    if (submittedId && this.canonicalFor(submittedId)) {
+      this.clearSentDraft(draft);
+      return;
+    }
     const { text } = draft;
     const attachments = draft.attachments.flatMap(({ file }) => file ? [file] : []);
     if (attachments.length !== draft.attachments.length) return;
@@ -437,12 +474,17 @@ export class ChatSession<Context> {
     this.patch({ sending: true, error: undefined, attachmentIssue: undefined });
     const signal = this.scope.signal;
     const options = this.options();
-    let request = this.retry?.draft === draft ? this.retry.request : undefined;
+    let request = this.retry?.request;
     let optimistic: SessionMessage | undefined;
+    let settleSubmission: (() => void) | undefined;
     try {
+      const clientMessageId = request?.clientMessageId ?? submittedId ?? options.createClientMessageId?.() ?? clientId();
+      if (this.persistence && draft.saved) {
+        const { store, key } = this.persistence;
+        settleSubmission = beginChatDraftSubmission(store, key, draft.saved, clientMessageId);
+      }
       if (!request) {
         const payload = { text, attachments };
-        const clientMessageId = options.createClientMessageId?.() ?? clientId();
         // Context is best effort. The adapter can bound capture time independently.
         const context = options.prepareDraft
           ? await Promise.resolve().then(() => options.prepareDraft!(payload, signal)).catch(() => undefined)
@@ -450,6 +492,11 @@ export class ChatSession<Context> {
         request = { ...payload, clientMessageId, ...(context !== undefined && { context }) };
       }
       if (signal.aborted || this.state.view?.permissions?.write === false || !this.state.view?.connected) return;
+      if (this.canonicalFor(clientMessageId)) {
+        this.retry = undefined;
+        this.clearSentDraft(draft);
+        return;
+      }
       optimistic = {
         id: request.clientMessageId,
         local: true,
@@ -465,7 +512,7 @@ export class ChatSession<Context> {
       };
       this.patch({ messages: mergeMessages(this.state.messages, [optimistic]) });
       const result = await this.gateway.send(this.id, request, signal);
-      if (signal.aborted) return;
+      // The gateway may accept the send after this surface was disposed.
       this.retry = undefined;
       // A stream upsert may already have supplied a fresher canonical message.
       const canonical = this.canonicalFor(request.clientMessageId);
@@ -486,13 +533,14 @@ export class ChatSession<Context> {
         this.clearSentDraft(draft);
         return;
       }
-      if (request && this.state.draft === draft) this.retry = { draft, request };
+      if (request && this.isCurrentDraft(draft)) this.retry = { draft, request };
       if (optimistic) {
         const failed: SessionMessage = { ...optimistic, state: code === 'rejected' ? 'failed' : 'uncertain' };
         this.patch({ messages: mergeMessages(this.state.messages, [failed]) });
       }
       this.report(error, 'send');
     } finally {
+      settleSubmission?.();
       this.patch({ sending: false });
     }
   }

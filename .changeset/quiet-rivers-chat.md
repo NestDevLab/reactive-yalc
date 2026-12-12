@@ -6,4 +6,4 @@ Add a versioned chat gateway, a composed chat panel, and reusable message list, 
 
 Add an optional host state store for sharing drafts and reading positions between surfaces.
 
-Retire acknowledged drafts across surfaces while preserving newer edits, and keep keyboard focus in the transcript when the final history page loads.
+Share in-flight send identities across surfaces, retire confirmed drafts, and preserve newer edits. Keep keyboard focus in the transcript when the final history page loads, including inside shadow roots.
