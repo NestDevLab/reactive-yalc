@@ -2,9 +2,9 @@
   "changed_refs": [
     "refs/heads/pr/portable-chat"
   ],
-  "claimed_at": "2026-12-12T02:52:28+00:00",
+  "claimed_at": "2026-12-12T06:56:32+00:00",
   "coordination_id": "default",
-  "operation_token": "9ffa7218-6ccc-45dc-9a83-91a308a5556e",
+  "operation_token": "3a568647-5390-4e60-a9eb-04360b04558b",
   "publication_scope": "stack:portable-chat",
   "source_ref": "refs/heads/pr/portable-chat",
   "syncwheel_version": "0.53.20"
