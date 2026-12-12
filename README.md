@@ -118,11 +118,16 @@ import '@reactive-yalc/ui/styles.css';
   asynchronous `get` and `set` methods. Merge the fields supplied to `set`
   into the saved state and preserve the draft's `revision` and `clientMessageId`
   when present. A submitted draft is blocked while its send is in flight and
-  cleared when the gateway confirms it. Set `stateActive` to false for an inactive surface that
-  stays mounted. The panel reads state when a surface becomes active and can
-  load older pages to find the saved message. The store receives attachment
-  metadata only. In a new surface, reselect or remove restored attachments
-  before sending. Use `labels.reattachAttachment` to localize that prompt.
+  cleared when the gateway confirms it. The exact prepared request, including
+  its files and context, is held in memory for retries from surfaces sharing
+  that store. The host's storage adapter receives only attachment metadata.
+  If a submitted draft is restored without its prepared request, the panel
+  shows that delivery is uncertain and offers an explicit send with a new ID.
+  Use `labels.retryUnavailable` and `labels.sendAsNewMessage` to localize this
+  flow. Reselect or remove restored attachments whose files are unavailable.
+  Use `labels.reattachAttachment` to localize that prompt. Set `stateActive` to
+  false for an inactive surface that stays mounted. The panel reads state when
+  a surface becomes active and can load older pages to find the saved message.
 - Supply localized labels, participant identities, and an optional Markdown
   renderer that handles untrusted text. The default renders plain text.
   `permissions.approve` is available to the host. The panel displays the

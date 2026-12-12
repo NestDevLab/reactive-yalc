@@ -24,6 +24,8 @@ export interface ChatPanelLabels extends MessageListLabels, ComposerLabels {
   downloadingAttachment: (name: string) => string;
   attachmentIssues: Record<AttachmentIssue, string>;
   reattachAttachment?: (name: string) => string;
+  retryUnavailable?: string;
+  sendAsNewMessage?: string;
   errors: Record<ChatOperation | 'session-expired' | 'forbidden', string>;
 }
 
@@ -100,7 +102,11 @@ function ChatPanelSession<Context>({
     : view?.connected ? view.activity : 'unavailable';
   const historyError = error === 'history' ? labels.errors.history : undefined;
   const composerError = state.attachmentIssue ? labels.attachmentIssues[state.attachmentIssue]
+    : draft.retryUnavailable ? labels.retryUnavailable
+      ?? 'This message may have been sent. Check the conversation before sending it again.'
     : error === 'send' ? labels.errors.send : undefined;
+  const canSend = canWrite && Boolean(draft.text.trim() || draft.attachments.length)
+    && draft.attachments.every(({ file }) => file);
 
   function edit(text: string) {
     session.current?.edit({ ...draft, text });
@@ -136,8 +142,7 @@ function ChatPanelSession<Context>({
           value={draft.text}
           onChange={edit}
           onSubmit={() => void session.current?.send()}
-          canSubmit={canWrite && Boolean(draft.text.trim() || draft.attachments.length)
-            && draft.attachments.every(({ file }) => file)}
+          canSubmit={canSend && !draft.retryUnavailable}
           busy={sending}
           disabled={view?.permissions?.write === false}
           error={composerError}
@@ -156,10 +161,19 @@ function ChatPanelSession<Context>({
               ))}
             </ul>
           )}
-          actions={canStop && (
-            <button type="button" disabled={state.interrupting} onClick={() => void session.current?.stop()}>
-              {state.interrupting ? labels.stopping : labels.stop}
-            </button>
+          actions={(
+            <>
+              {draft.retryUnavailable && (
+                <button type="button" disabled={!canSend || sending} onClick={() => void session.current?.send(true)}>
+                  {labels.sendAsNewMessage ?? 'Send as new message'}
+                </button>
+              )}
+              {canStop && (
+                <button type="button" disabled={state.interrupting} onClick={() => void session.current?.stop()}>
+                  {state.interrupting ? labels.stopping : labels.stop}
+                </button>
+              )}
+            </>
           )}
         />
       )}

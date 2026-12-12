@@ -615,34 +615,125 @@ test('clears a restored submission when history contains its client message ID',
   const posted = message('posted', 'Submitted draft', {
     role: 'user', authorId: 'human', clientMessageId: requests[0].clientMessageId,
   });
+  const restoredStore = createMemoryChatStateStore();
+  restoredStore.set(key, structuredClone(store.get(key)));
   const second = fixture({}, { messages: [posted] });
-  await mount(t, second.gateway, { stateStore: store });
+  await mount(t, second.gateway, { stateStore: restoredStore });
   assert.match(rows()[0].textContent, /Submitted draft/);
   assert.equal(text().value, '');
   assert.equal(button('Send').disabled, true);
-  assert.equal(store.get(key).draft.text, '');
+  assert.equal(button('Send as new message'), undefined);
+  assert.equal(restoredStore.get(key).draft.text, '');
 });
 
-test('reuses the client message ID after an uncertain send and a surface switch', async (t) => {
+for (const withFile of [false, true]) {
+  test(`retries the exact prepared request across surfaces ${withFile ? 'with a file' : 'without files'}`, async (t) => {
+    const values = createMemoryChatStateStore();
+    const store = {
+      get: async (key) => structuredClone(values.get(key)),
+      set: async (key, update) => values.set(key, structuredClone(update)),
+    };
+    const requests = [];
+    let captures = 0;
+    const prepareDraft = async () => ({ capture: ++captures });
+    const first = fixture({ send: async (_id, request) => {
+      requests.push(request);
+      throw new ChatGatewayError('uncertain');
+    } });
+    const a = await mount(t, first.gateway, { stateStore: store, prepareDraft });
+    const original = file('notes.txt', 12);
+    await type('Try again');
+    if (withFile) await pick([original]);
+    await click('Send');
+    await a.unmount();
+
+    const second = fixture({ send: async (_id, request) => {
+      requests.push(request);
+      assert.deepEqual(request, requests[0]);
+      return { state: 'pending' };
+    } });
+    await mount(t, second.gateway, { stateStore: store, prepareDraft, createClientMessageId: () => 'second-surface-send' });
+    assert.equal(text().value, 'Try again');
+    assert.equal(button('Send').disabled, false);
+    await click('Send');
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1], requests[0]);
+    assert.deepEqual(requests[1].attachments, withFile ? [original] : []);
+    assert.deepEqual(requests[1].context, { capture: 1 });
+    assert.equal(captures, 1);
+    assert.equal(text().value, '');
+  });
+}
+
+test('keeps the newer prepared request when an older draft finishes preparing afterward', async (t) => {
+  const store = createMemoryChatStateStore();
+  const olderContext = deferred();
+  const requests = [];
+  const send = async (_id, request) => {
+    requests.push(request);
+    throw new ChatGatewayError('uncertain');
+  };
+  const a = await mount(t, fixture({ send }).gateway, {
+    stateStore: store, prepareDraft: () => olderContext.promise, createClientMessageId: () => 'older',
+  });
+  await type('Older draft');
+  await click('Send');
+  assert.equal(requests.length, 0);
+
+  const container = document.body.appendChild(document.createElement('div'));
+  t.after(() => container.remove());
+  const b = await mount(t, fixture({ send }).gateway, {
+    stateStore: store, prepareDraft: async () => ({ capture: 'newer' }), createClientMessageId: () => 'newer',
+  }, container);
+  await type('Newer draft', container.querySelector('textarea'));
+  await act(async () => button('Send', container).click());
+  await act(async () => olderContext.resolve({ capture: 'older' }));
+  assert.deepEqual(requests.map(({ clientMessageId }) => clientMessageId), ['newer', 'older']);
+  await a.unmount();
+  await b.unmount();
+
+  const third = fixture({ send: async (_id, request) => { requests.push(request); return { state: 'pending' }; } });
+  await mount(t, third.gateway, { stateStore: store });
+  assert.equal(text().value, 'Newer draft');
+  await click('Send');
+  assert.equal(requests[2], requests[0]);
+});
+
+test('requires an explicit fresh send when the prepared request was lost', async (t) => {
+  const stateKey = { conversationId: 'thread', sessionKey: 'session' };
   const store = createMemoryChatStateStore();
   const requests = [];
+  let captures = 0;
+  const prepareDraft = async () => ({ capture: ++captures });
   const first = fixture({ send: async (_id, request) => {
     requests.push(request);
     throw new ChatGatewayError('uncertain');
   } });
-  const a = await mount(t, first.gateway, { stateStore: store });
+  const a = await mount(t, first.gateway, { stateStore: store, prepareDraft });
   await type('Try again');
   await click('Send');
   await a.unmount();
 
+  const restoredStore = createMemoryChatStateStore();
+  restoredStore.set(stateKey, structuredClone(store.get(stateKey)));
+  assert.equal(restoredStore.get(stateKey).draft.clientMessageId, requests[0].clientMessageId);
   const second = fixture({ send: async (_id, request) => { requests.push(request); return { state: 'pending' }; } });
-  await mount(t, second.gateway, { stateStore: store, createClientMessageId: () => 'second-surface-send' });
+  await mount(t, second.gateway, { stateStore: restoredStore, prepareDraft });
   assert.equal(text().value, 'Try again');
-  assert.equal(button('Send').disabled, false);
+  assert.match(rootNode.querySelector('[role="alert"]').textContent, /may have been sent/);
+  assert.equal(button('Send').disabled, true);
   await click('Send');
+  await key();
+  assert.equal(requests.length, 1);
+  assert.equal(captures, 1);
+
+  await click('Send as new message');
   assert.equal(requests.length, 2);
-  assert.deepEqual(requests[1], requests[0]);
+  assert.notEqual(requests[1].clientMessageId, requests[0].clientMessageId);
+  assert.equal(requests[1].text, requests[0].text);
+  assert.deepEqual(requests[1].context, { capture: 2 });
   assert.equal(text().value, '');
+  assert.equal(rootNode.querySelector('[role="alert"]'), null);
 });
 
 test('keeps sending when the state store throws or rejects', async (t) => {

@@ -1,3 +1,5 @@
+import type { ChatSendRequest } from './chat-gateway.js';
+
 export interface ChatStateKey {
   readonly conversationId: string;
   /** Use the same key across surfaces within one authenticated grant. */
@@ -72,6 +74,16 @@ type DraftStatus = 'pending' | 'settled' | 'acknowledged';
 type DraftListener = (draft: StoredChatDraft, status: DraftStatus) => void;
 const draftListeners = new WeakMap<ChatStateStore, Map<string, Set<DraftListener>>>();
 const pendingDrafts = new WeakMap<ChatStateStore, Map<string, Set<StoredChatDraft>>>();
+// Share the exact request with other surfaces without writing files or context
+// to the host's storage adapter.
+type PreparedDraft = { draft: StoredChatDraft; request: ChatSendRequest };
+const preparedDrafts = new WeakMap<ChatStateStore, Map<string, Map<string, PreparedDraft>>>();
+
+export function preparedChatDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft) {
+  if (!draft.clientMessageId) return;
+  const prepared = preparedDrafts.get(store)?.get(storageKey(key))?.get(draft.clientMessageId);
+  if (prepared && matchesChatDraft(prepared.draft, draft)) return prepared.request;
+}
 
 export function onChatDraftChange(store: ChatStateStore, key: ChatStateKey, listener: DraftListener) {
   const id = storageKey(key);
@@ -113,13 +125,33 @@ export function beginChatDraftSubmission(store: ChatStateStore, key: ChatStateKe
     conversations.set(id, submissions);
   }
   const submitted = { ...draft, clientMessageId };
+  let saved = draft;
   submissions.add(submitted);
-  updateMatchingDraft(store, key, draft, submitted);
   notifyDraft(store, key, submitted, 'pending');
-  return () => {
-    submissions.delete(submitted);
-    if (!submissions.size) conversations.delete(id);
-    notifyDraft(store, key, submitted, 'settled');
+  return {
+    recordRequest(request: ChatSendRequest) {
+      let requestsByChat = preparedDrafts.get(store);
+      if (!requestsByChat) {
+        requestsByChat = new Map();
+        preparedDrafts.set(store, requestsByChat);
+      }
+      let requests = requestsByChat.get(id);
+      if (!requests) {
+        requests = new Map();
+        requestsByChat.set(id, requests);
+      }
+      const prepared = { draft: submitted, request };
+      requests.set(clientMessageId, prepared);
+      saved = submitted;
+      updateMatchingDraft(store, key, draft, submitted, () => {
+        if (requests.get(clientMessageId) === prepared) requests.delete(clientMessageId);
+      });
+    },
+    settle() {
+      submissions.delete(submitted);
+      if (!submissions.size) conversations.delete(id);
+      notifyDraft(store, key, saved, 'settled');
+    },
   };
 }
 
@@ -134,18 +166,28 @@ export async function readChatState(store: ChatStateStore, key: ChatStateKey) {
 }
 
 export function writeChatState(store: ChatStateStore, key: ChatStateKey, update: ChatSurfaceState) {
+  if (update.draft) preparedDrafts.get(store)?.delete(storageKey(key));
   queueChatStateWrite(store, key, () => store.set(key, update));
 }
 
 export function acknowledgeChatDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft) {
+  const requests = preparedDrafts.get(store)?.get(storageKey(key));
+  if (requests) {
+    for (const [id, prepared] of requests) {
+      if (matchesChatDraft(prepared.draft, draft)) requests.delete(id);
+    }
+  }
   updateMatchingDraft(store, key, draft, emptyStoredDraft);
   notifyDraft(store, key, draft, 'acknowledged');
 }
 
-function updateMatchingDraft(store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft, next: StoredChatDraft) {
+function updateMatchingDraft(
+  store: ChatStateStore, key: ChatStateKey, draft: StoredChatDraft, next: StoredChatDraft, onMismatch?: () => void,
+) {
   queueChatStateWrite(store, key, () => {
     const updateIfMatching = (saved: ChatSurfaceState | undefined) => {
       if (matchesChatDraft(saved?.draft, draft)) return store.set(key, { draft: next });
+      onMismatch?.();
     };
     const saved = store.get(key);
     return saved && 'then' in saved ? saved.then(updateIfMatching) : updateIfMatching(saved);

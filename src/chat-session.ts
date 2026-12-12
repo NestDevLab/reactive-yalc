@@ -1,6 +1,6 @@
 import {
   acknowledgeChatDraft, beginChatDraftSubmission, matchesChatAttachment, matchesChatDraft, onChatDraftChange,
-  pendingChatDraft, readChatState, writeChatState,
+  pendingChatDraft, preparedChatDraft, readChatState, writeChatState,
 } from './chat-state-store.js';
 import type {
   ChatPendingAttachment, ChatReadingPosition, ChatStateKey, ChatStateStore, ChatSurfaceState,
@@ -48,6 +48,7 @@ type DraftState = {
   attachments: readonly PendingAttachment[];
   saved?: ChatSurfaceState['draft'];
   submissionPending?: boolean;
+  retryUnavailable?: boolean;
 };
 
 function attachmentMetadata({ name, type, size, lastModified }: File): ChatPendingAttachment {
@@ -145,7 +146,7 @@ export class ChatSession<Context> {
         } else if (saved.clientMessageId && this.canonicalFor(saved.clientMessageId)) {
           this.clearSentDraft(draft);
         } else {
-          this.patch({ draft: { ...draft, saved, submissionPending: status === 'pending' } });
+          this.patch({ draft: this.withSubmission(draft, saved, status === 'pending') });
         }
       });
     }
@@ -212,15 +213,34 @@ export class ChatSession<Context> {
 
   private restoreDraft(saved: NonNullable<ChatSurfaceState['draft']>, submissionPending: boolean) {
     const { draft } = this.state;
-    if (matchesChatDraft(draft.saved, saved) && draft.saved?.clientMessageId === saved.clientMessageId
-      && Boolean(draft.submissionPending) === submissionPending) return;
     const current = [...draft.attachments];
     const attachments = saved.attachments.map((metadata) => {
       const index = current.findIndex((item) => matchesChatAttachment(item.metadata, metadata));
       if (index >= 0) return current.splice(index, 1)[0];
       return { id: ++this.nextAttachmentId, metadata };
     });
-    this.edit({ text: saved.text, attachments, saved, submissionPending }, false);
+    const restored = this.withSubmission({ text: saved.text, attachments }, saved, submissionPending);
+    if (matchesChatDraft(draft.saved, saved) && draft.saved?.clientMessageId === saved.clientMessageId
+      && draft.submissionPending === submissionPending && draft.retryUnavailable === restored.retryUnavailable) return;
+    this.edit(restored, false);
+  }
+
+  private sharedRequest(saved: DraftState['saved']) {
+    if (!this.persistence || !saved?.clientMessageId) return;
+    const { store, key } = this.persistence;
+    return preparedChatDraft(store, key, saved) as ChatSendRequest<Context> | undefined;
+  }
+
+  private withSubmission(draft: DraftState, saved: NonNullable<DraftState['saved']>, submissionPending: boolean): DraftState {
+    const localRequest = this.retry?.request;
+    const request = (localRequest && localRequest.clientMessageId === saved.clientMessageId ? localRequest : undefined)
+      ?? this.sharedRequest(saved);
+    const attachments = request ? draft.attachments.map((item, index) => ({ ...item, file: request.attachments[index] }))
+      : draft.attachments;
+    return {
+      ...draft, attachments, saved, submissionPending,
+      retryUnavailable: Boolean(saved.clientMessageId && !submissionPending && !request),
+    };
   }
 
   recordReadingPosition(position: ChatReadingPosition | null) {
@@ -450,8 +470,9 @@ export class ChatSession<Context> {
     else this.edit({ ...draft, attachments }, attachments.length !== draft.attachments.length);
   }
 
-  async send() {
-    const { draft, view, sending } = this.state;
+  async send(asNewMessage = false) {
+    const { view, sending } = this.state;
+    let { draft } = this.state;
     if (!view?.connected || view.permissions?.write === false || sending || draft.submissionPending
       || this.scope.signal.aborted) return;
     const submittedId = draft.saved?.clientMessageId;
@@ -459,8 +480,13 @@ export class ChatSession<Context> {
       this.clearSentDraft(draft);
       return;
     }
+    let request = asNewMessage ? undefined : this.retry?.request ?? this.sharedRequest(draft.saved);
+    if (submittedId && !request && !asNewMessage) {
+      this.patch({ draft: { ...draft, retryUnavailable: true } });
+      return;
+    }
     const { text } = draft;
-    const attachments = draft.attachments.flatMap(({ file }) => file ? [file] : []);
+    const attachments = request?.attachments ?? draft.attachments.flatMap(({ file }) => file ? [file] : []);
     if (attachments.length !== draft.attachments.length) return;
     if (!text.trim() && !attachments.length) return;
     const limits = this.options().attachmentLimits;
@@ -471,17 +497,21 @@ export class ChatSession<Context> {
         return;
       }
     }
+    const options = this.options();
     this.patch({ sending: true, error: undefined, attachmentIssue: undefined });
     const signal = this.scope.signal;
-    const options = this.options();
-    let request = this.retry?.request;
     let optimistic: SessionMessage | undefined;
-    let settleSubmission: (() => void) | undefined;
+    let submission: ReturnType<typeof beginChatDraftSubmission> | undefined;
     try {
-      const clientMessageId = request?.clientMessageId ?? submittedId ?? options.createClientMessageId?.() ?? clientId();
+      let clientMessageId = request?.clientMessageId ?? options.createClientMessageId?.() ?? clientId();
+      if (submittedId && asNewMessage) {
+        if (clientMessageId === submittedId) clientMessageId = clientId();
+        this.edit(draft);
+        draft = this.state.draft;
+      }
       if (this.persistence && draft.saved) {
         const { store, key } = this.persistence;
-        settleSubmission = beginChatDraftSubmission(store, key, draft.saved, clientMessageId);
+        submission = beginChatDraftSubmission(store, key, draft.saved, clientMessageId);
       }
       if (!request) {
         const payload = { text, attachments };
@@ -497,6 +527,7 @@ export class ChatSession<Context> {
         this.clearSentDraft(draft);
         return;
       }
+      submission?.recordRequest(request);
       optimistic = {
         id: request.clientMessageId,
         local: true,
@@ -540,7 +571,7 @@ export class ChatSession<Context> {
       }
       this.report(error, 'send');
     } finally {
-      settleSubmission?.();
+      submission?.settle();
       this.patch({ sending: false });
     }
   }
