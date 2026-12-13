@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactNode, TableHTMLAttributes } from 'react';
 
 export type DataTableKey = string | number;
@@ -70,6 +70,20 @@ function navigationTarget(cell: HTMLTableCellElement): HTMLElement {
   return cell.querySelector<HTMLButtonElement>(':scope > [data-ryl-table-sort]') ?? cell;
 }
 
+function focusAction(action: HTMLElement): boolean {
+  const view = action.ownerDocument.defaultView;
+  if (view) {
+    const { visibility } = view.getComputedStyle(action);
+    if (visibility === 'hidden' || visibility === 'collapse') return false;
+    for (let element: HTMLElement | null = action; element; element = element.parentElement) {
+      if (view.getComputedStyle(element).display === 'none') return false;
+    }
+  }
+
+  action.focus();
+  return action.matches(':focus');
+}
+
 function handleCellKeys(event: KeyboardEvent<HTMLTableCellElement>, select?: () => void) {
   if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.metaKey) return;
 
@@ -83,10 +97,9 @@ function handleCellKeys(event: KeyboardEvent<HTMLTableCellElement>, select?: () 
     } else if (event.key === 'Tab') {
       const actions = Array.from(cell.querySelectorAll<HTMLElement>(enabledAction));
       const index = actions.findIndex((action) => action === event.target);
-      const next = index < 0 ? undefined : actions[index + (event.shiftKey ? -1 : 1)];
-      if (next) {
-        event.preventDefault();
-        next.focus();
+      if (index >= 0) {
+        const remaining = event.shiftKey ? actions.slice(0, index).reverse() : actions.slice(index + 1);
+        if (remaining.some(focusAction)) event.preventDefault();
       }
     }
     return;
@@ -94,11 +107,8 @@ function handleCellKeys(event: KeyboardEvent<HTMLTableCellElement>, select?: () 
 
   if (event.ctrlKey && event.key !== 'Home' && event.key !== 'End') return;
   if ((event.key === 'Enter' || event.key === 'F2') && cell.tagName === 'TD') {
-    const action = cell.querySelector<HTMLElement>(enabledAction);
-    if (action) {
-      event.preventDefault();
-      action.focus();
-    }
+    const actions = Array.from(cell.querySelectorAll<HTMLElement>(enabledAction));
+    if (actions.some(focusAction)) event.preventDefault();
     return;
   }
   if (event.key === ' ' && select) {
@@ -161,6 +171,27 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
   const [sortState, setSort] = useState(defaultSort);
   const [selectionState, setSelection] = useState(defaultSelectedKeys);
   const [focus, setFocus] = useState<{ key: Key | null; columnId: string }>();
+  const tabStopCell = useRef<HTMLTableCellElement>(null);
+  const previouslyFocusedCell = useRef<HTMLTableCellElement>(null);
+  const attachTabStop = useCallback((cell: HTMLTableCellElement | null) => {
+    if (!cell) return;
+    tabStopCell.current = cell;
+    return () => {
+      // Capture focus while the cell is still attached, before removal can blur it.
+      if (cell.contains(cell.ownerDocument.activeElement)) previouslyFocusedCell.current = cell;
+      tabStopCell.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const previous = previouslyFocusedCell.current;
+    previouslyFocusedCell.current = null;
+    const next = tabStopCell.current;
+    if (!previous || previous.isConnected || !next) return;
+    const { activeElement, body } = previous.ownerDocument;
+    if (activeElement === body) navigationTarget(next).focus();
+  });
+
   const sort = controlledSort === undefined ? sortState : controlledSort;
   const sortedColumn = columns.find((column) => column.id === sort?.columnId && column.sort);
   const orderedRows = useMemo(
@@ -208,6 +239,7 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
               <th
                 key={column.id}
                 scope="col"
+                ref={tabIndex === 0 ? attachTabStop : undefined}
                 aria-sort={direction}
                 tabIndex={column.sort ? undefined : tabIndex}
                 onFocus={() => setFocus({ key: null, columnId: column.id })}
@@ -235,24 +267,28 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
           const select = selectable ? () => toggleSelection(key) : undefined;
           return (
             <tr key={`${typeof key}:${key}`} aria-selected={selectable ? selected.has(key) : undefined}>
-              {columns.map((column) => (
-                <td
-                  key={column.id}
-                  tabIndex={focusedKey === key && focusedColumn === column.id ? 0 : -1}
-                  onFocus={() => setFocus({ key, columnId: column.id })}
-                  onKeyDown={(event) => handleCellKeys(event, select)}
-                  onClick={select && ((event) => {
-                    const target = event.target as Element;
-                    if (event.defaultPrevented || target.closest(
-                      '[data-ryl-table-action], a, button, input, label, select, textarea, summary, [contenteditable]',
-                    )) return;
-                    event.currentTarget.focus();
-                    select();
-                  })}
-                >
-                  {column.renderCell(row, actionProps)}
-                </td>
-              ))}
+              {columns.map((column) => {
+                const tabIndex = focusedKey === key && focusedColumn === column.id ? 0 : -1;
+                return (
+                  <td
+                    key={column.id}
+                    ref={tabIndex === 0 ? attachTabStop : undefined}
+                    tabIndex={tabIndex}
+                    onFocus={() => setFocus({ key, columnId: column.id })}
+                    onKeyDown={(event) => handleCellKeys(event, select)}
+                    onClick={select && ((event) => {
+                      const target = event.target as Element;
+                      if (event.defaultPrevented || target.closest(
+                        '[data-ryl-table-action], a, button, input, label, select, textarea, summary, [contenteditable]',
+                      )) return;
+                      event.currentTarget.focus();
+                      select();
+                    })}
+                  >
+                    {column.renderCell(row, actionProps)}
+                  </td>
+                );
+              })}
             </tr>
           );
         })}

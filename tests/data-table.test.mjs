@@ -174,7 +174,7 @@ test('arrow, Home and End keys move the single tab stop and Space selects once',
   assert.equal(document.activeElement, start);
 });
 
-test('tracks the active cell by key when rows reorder and restores the tab stop on an empty page', (t) => {
+test('tracks the focused cell by key and moves focus to the header on an empty page', (t) => {
   const s = setup(t, { sort: null });
   const cell = s.cell(0, 1);
   focus(cell);
@@ -183,7 +183,11 @@ test('tracks the active cell by key when rows reorder and restores the tab stop 
   assert.equal(document.activeElement, cell);
   assert.deepEqual(s.tabStops(), [cell]);
   s.render({ rows: [], sort: null });
-  assert.deepEqual(s.tabStops(), [s.header(1).querySelector('button')]);
+  const header = s.header(1).querySelector('button');
+  assert.deepEqual(s.tabStops(), [header]);
+  assert.ok(document.activeElement === header, 'focus moves to the header after removing the focused row');
+  press('ArrowLeft');
+  assert.equal(document.activeElement, s.header(0).querySelector('button'));
   assert.equal(press(' '), false);
   assert.deepEqual(s.selection(), []);
 });
@@ -218,4 +222,69 @@ test('moves through embedded controls and leaves their keys and clicks with the 
   assert.deepEqual(s.tabStops(), [cell]);
   press('F2');
   assert.equal(document.activeElement, cell.querySelector('a'));
+});
+
+test('skips CSS-hidden actions in both directions and leaves Tab alone at the ends', (t) => {
+  const s = setup(t, {
+    columns: [{
+      id: 'actions',
+      header: 'Actions',
+      renderCell: (_row, props) => h('div', null,
+        h('div', { style: { display: 'none' } }, h('button', props, 'Hidden first')),
+        h('button', props, 'Open'),
+        h('button', { ...props, style: { visibility: 'hidden' } }, 'Hidden middle'),
+        h('button', props, 'Save'),
+        h('button', { ...props, style: { display: 'none' } }, 'Hidden last'),
+      ),
+    }],
+  });
+  const cell = s.cell(0);
+  const [, open, , save] = cell.querySelectorAll('button');
+
+  focus(cell);
+  assert.equal(press('F2'), true);
+  assert.ok(document.activeElement === open, 'Open receives focus');
+  assert.equal(press('Tab', { shiftKey: true }), false);
+  assert.equal(press('Tab'), true);
+  assert.ok(document.activeElement === save, 'Save receives focus');
+  assert.equal(press('Tab'), false);
+  assert.equal(press('Tab', { shiftKey: true }), true);
+  assert.ok(document.activeElement === open, 'Open receives focus');
+
+  press('Escape');
+  assert.equal(press('Enter'), true);
+  assert.ok(document.activeElement === open, 'Open receives focus');
+
+  press('Escape');
+  open.style.display = 'none';
+  save.style.visibility = 'hidden';
+  assert.equal(press('F2'), false);
+  assert.equal(document.activeElement, cell);
+  assert.equal(press('Tab'), false);
+});
+
+test('restores focus from a removed row action and preserves focus outside the grid', (t) => {
+  const s = setup(t, {
+    columns: [columns[0], {
+      id: 'actions',
+      header: 'Actions',
+      renderCell: (_row, props) => h('button', props, 'Open'),
+    }],
+  });
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  t.after(() => outside.remove());
+
+  focus(s.cell(0, 1));
+  press('F2');
+  assert.equal(document.activeElement, s.cell(0, 1).querySelector('button'));
+  s.render({ rows: rows.slice(1) });
+  assert.deepEqual(s.tabStops(), [s.header(1)]);
+  assert.ok(document.activeElement === s.header(1), 'focus moves from the removed action to the header');
+
+  focus(s.cell(0, 1));
+  focus(outside);
+  s.render({ rows: [] });
+  assert.deepEqual(s.tabStops(), [s.header(1)]);
+  assert.equal(document.activeElement, outside);
 });
