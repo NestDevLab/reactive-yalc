@@ -377,3 +377,54 @@
     max-width: var(--ryl-message-width, 100%);
   }
 }
+
+.ryl-data-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  background: var(--ryl-surface, #fff);
+  color: var(--ryl-text, #1f2933);
+  font-family: var(--ryl-font-family, system-ui, sans-serif);
+}
+
+.ryl-data-table > :is(thead, tbody) > tr > :is(th, td) {
+  padding: var(--ryl-table-cell-padding, 0.5rem 0.75rem);
+  border-block-end: 1px solid var(--ryl-border, #d8dee4);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.ryl-data-table > thead > tr > th:has(> .ryl-data-table-sort) {
+  padding: 0;
+}
+
+.ryl-data-table-sort {
+  display: flex;
+  inline-size: 100%;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ryl-table-sort-gap, 0.5rem);
+  border: 0;
+  padding: var(--ryl-table-cell-padding, 0.5rem 0.75rem);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.ryl-data-table-sort > span[aria-hidden] {
+  color: var(--ryl-accent, #235d8c);
+}
+
+.ryl-data-table > tbody > tr[aria-selected] > td {
+  cursor: pointer;
+}
+
+.ryl-data-table > tbody > tr[aria-selected="true"] > td {
+  background: var(--ryl-table-selected-background, color-mix(in srgb, var(--ryl-accent, #235d8c) 12%, var(--ryl-surface, #fff)));
+}
+
+.ryl-data-table :is(th, td, .ryl-data-table-sort):focus-visible {
+  outline: 2px solid var(--ryl-focus, #235d8c);
+  outline-offset: -2px;
+}

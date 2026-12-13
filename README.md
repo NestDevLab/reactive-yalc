@@ -73,6 +73,51 @@ Brand through existing `--ryl-surface`, `--ryl-text`, `--ryl-border`, `--ryl-mut
 | `--ryl-message-background`, `--ryl-message-text` | Start-aligned messages |
 | `--ryl-message-end-background`, `--ryl-message-end-text` | End-aligned messages |
 
+## Sortable data table
+
+`DataTable` accepts typed cell renderers and stable row keys. Use the stylesheet for default
+styling and override the shared `--ryl-surface`, `--ryl-text`, `--ryl-border`, `--ryl-font-family`,
+`--ryl-accent` and `--ryl-focus` tokens. Table-specific overrides include
+`--ryl-table-cell-padding`, `--ryl-table-sort-gap` and `--ryl-table-selected-background`.
+
+```tsx
+import { DataTable, type DataTableColumn } from '@reactive-yalc/ui';
+import '@reactive-yalc/ui/styles.css';
+
+type Item = { id: string; name: string; quantity: number };
+
+const columns: DataTableColumn<Item>[] = [
+  { id: 'name', header: 'Name', renderCell: (row) => row.name, sort: { value: (row) => row.name } },
+  { id: 'quantity', header: 'Quantity', renderCell: (row) => row.quantity, sort: { value: (row) => row.quantity } },
+];
+
+<DataTable
+  label="Inventory"
+  rows={[{ id: 'a', name: 'Paper', quantity: 12 }, { id: 'b', name: 'Pens', quantity: 4 }]}
+  columns={columns}
+  rowKey={(row) => row.id}
+  selectionMode="multiple"
+/>;
+```
+
+Sortable headers cycle through ascending, descending and input order. Use `sort.value` for
+numbers or strings, `sort.compare` for custom ordering, or `sort: true` on a column when the
+caller supplies row order. Value sorting compares numbers numerically and strings by
+JavaScript string order. In ascending order, numbers precede strings and missing values
+come last. Ties keep their input order in both directions.
+
+Pass `sort` (including `null`) with `onSort` to control sorting, and `selectedKeys` with
+`onSelectionChange` to control selection. Use `defaultSort` and `defaultSelectedKeys` for
+initial uncontrolled state. Selection follows row keys across sorting and page changes.
+In single mode, selecting another row replaces the previous selection. In multiple mode,
+each row toggles independently. The caller supplies paging and empty-state content.
+
+Tab enters the grid. Arrow keys move between cells, Home and End move to the row edges,
+and Ctrl+Home and Ctrl+End move to the table corners. Space toggles a focused data row's
+selection. To add links or controls, spread the second `renderCell` argument onto each
+control. Enter or F2 focuses the first enabled control, Tab moves through controls in the
+cell, and Escape returns focus to the cell.
+
 ## Boundaries
 
 - Put reusable components here, abstracted and generalized as much as possible.
