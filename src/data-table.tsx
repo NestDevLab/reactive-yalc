@@ -70,22 +70,45 @@ function navigationTarget(cell: HTMLTableCellElement): HTMLElement {
   return cell.querySelector<HTMLButtonElement>(':scope > [data-ryl-table-sort]') ?? cell;
 }
 
-function focusCell(cell: HTMLTableCellElement) {
+function isUnavailable(element: Element): boolean {
+  if (!element.isConnected || element.matches(':disabled, [aria-disabled="true"]')
+    || element.closest('[hidden], [inert]')) return true;
+
+  if (element.checkVisibility) return !element.checkVisibility({ visibilityProperty: true });
+
+  const view = element.ownerDocument.defaultView;
+  if (!view) return false;
+  const { visibility } = view.getComputedStyle(element);
+  if (visibility === 'hidden' || visibility === 'collapse') return true;
+  for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
+    if (view.getComputedStyle(ancestor).display === 'none') return true;
+  }
+  return false;
+}
+
+function focusCell(cell: HTMLTableCellElement): boolean {
   const target = navigationTarget(cell);
+  if (isUnavailable(target)) return false;
   target.focus({ preventScroll: true });
+  if (!target.matches(':focus')) return false;
   target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  return true;
+}
+
+function focusNearestCell(table: HTMLTableElement, cell: HTMLTableCellElement) {
+  if (focusCell(cell)) return;
+
+  const row = cell.parentElement as HTMLTableRowElement;
+  const distance = (candidate: HTMLTableCellElement) =>
+    Math.abs((candidate.parentElement as HTMLTableRowElement).rowIndex - row.rowIndex)
+    + Math.abs(candidate.cellIndex - cell.cellIndex);
+  const candidates = Array.from(table.rows).flatMap((row) => Array.from(row.cells))
+    .filter((candidate) => candidate !== cell);
+  candidates.sort((left, right) => distance(left) - distance(right)).some(focusCell);
 }
 
 function focusAction(action: HTMLElement): boolean {
-  const view = action.ownerDocument.defaultView;
-  if (view) {
-    const { visibility } = view.getComputedStyle(action);
-    if (visibility === 'hidden' || visibility === 'collapse') return false;
-    for (let element: HTMLElement | null = action; element; element = element.parentElement) {
-      if (view.getComputedStyle(element).display === 'none') return false;
-    }
-  }
-
+  if (isUnavailable(action)) return false;
   action.focus();
   return action.matches(':focus');
 }
@@ -179,17 +202,26 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
   const [focus, setFocus] = useState<{ key: Key | null; columnId: string }>();
   const tableRef = useRef<HTMLTableElement>(null);
   const tabStopCell = useRef<HTMLTableCellElement>(null);
-  const focusedElement = useRef<Element>(null);
+  const focusedElement = useRef<{ element: HTMLElement; hadTabIndex: boolean }>(null);
   const restoreFocus = useCallback(() => {
     const table = tableRef.current;
     const previous = focusedElement.current;
-    if (!table || !previous || table.contains(previous)) return;
+    if (!table || !previous) return;
+
+    const { element, hadTabIndex } = previous;
+    const { activeElement, body } = table.ownerDocument;
+    if (activeElement !== element && activeElement !== body) {
+      focusedElement.current = null;
+      return;
+    }
+
+    // Some browsers can still report an invalidated control as active during the update.
+    const lostTabIndex = hadTabIndex && !element.hasAttribute('tabindex')
+      && (activeElement !== element || element.tabIndex < 0);
+    if (table.contains(element) && !lostTabIndex && !isUnavailable(element)) return;
 
     focusedElement.current = null;
-    const { activeElement, body } = table.ownerDocument;
-    if (activeElement === body && tabStopCell.current) {
-      focusCell(tabStopCell.current);
-    }
+    if (tabStopCell.current) focusNearestCell(table, tabStopCell.current);
   }, []);
 
   useLayoutEffect(restoreFocus);
@@ -197,9 +229,9 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
     const table = tableRef.current;
     const view = table?.ownerDocument.defaultView;
     if (!table || !view) return;
-    // A component rendered inside a cell can remove a control without rerendering the table.
+    // Cell content can change its focusability independently of the table's render.
     const observer = new view.MutationObserver(restoreFocus);
-    observer.observe(table, { childList: true, subtree: true });
+    observer.observe(table, { attributes: true, childList: true, subtree: true });
     return () => observer.disconnect();
   }, [restoreFocus]);
 
@@ -312,18 +344,23 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
     <div
       className="ryl-data-table-scroll"
       onFocusCapture={(event) => {
-        if (tableRef.current?.contains(event.target)) focusedElement.current = event.target;
+        const element = event.target;
+        if (tableRef.current?.contains(element)) {
+          focusedElement.current = { element, hadTabIndex: element.hasAttribute('tabindex') };
+        }
       }}
       onBlurCapture={(event) => {
-        const blurred = event.target;
+        const previous = focusedElement.current;
         if (event.relatedTarget) {
           focusedElement.current = null;
           return;
         }
 
-        // A browser can emit blur before it detaches the focused control.
+        // A browser can emit blur before it detaches or disables the focused control.
         queueMicrotask(() => {
-          if (focusedElement.current === blurred && blurred.isConnected) focusedElement.current = null;
+          if (focusedElement.current !== previous) return;
+          restoreFocus();
+          if (focusedElement.current === previous) focusedElement.current = null;
         });
       }}
     >
