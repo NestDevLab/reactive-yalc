@@ -1,0 +1,11 @@
+{
+  "changed_refs": [
+    "refs/heads/pr/sortable-table"
+  ],
+  "claimed_at": "2026-12-13T12:47:08+00:00",
+  "coordination_id": "default",
+  "operation_token": "25dee283-7c19-486c-a477-a591ef740bb1",
+  "publication_scope": "compose-stack:sortable-table",
+  "source_ref": "refs/heads/pr/sortable-table",
+  "syncwheel_version": "0.53.20"
+}
