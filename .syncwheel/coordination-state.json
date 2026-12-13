@@ -1,20 +1,22 @@
 {
   "changed_refs": {
-    "refs/heads/pr/portable-chat": "bce6af2d525f8ffef3a31fc39b1088ebf2a60d1c"
+    "refs/heads/pr/sortable-table": "4eb4da74b64769ba80fa529ea6597a252bee3fea"
   },
   "claims": {
     "refs/heads/main-integration": "62bebd812807c25c6dac258e186d7fa607a118fc",
     "refs/heads/pr/conversation-surface": "c809d631b10e7beec0703e13947390054017d7d8",
     "refs/heads/pr/portable-chat": "014bbe629303eda2dae154dbb16c6ae71ffec969",
+    "refs/heads/pr/sortable-table": "19200519f2f17a12920f25af88cb72dfd5d6a10e",
     "refs/heads/pr/viewport-positioning": "6e3f77725f4801fac828482d5edc64b9a62518a6"
   },
   "coordination_id": "default",
-  "created_at": "2026-12-12T06:56:32+00:00",
+  "created_at": "2026-12-13T12:47:08+00:00",
   "installation_id": "e83434d1-e09b-4dd1-8bdf-a5f7970573c6",
   "managed_refs": {
     "refs/heads/main-integration": "8dd2b329f6253f37db963a98876c7c761ab40057",
     "refs/heads/pr/conversation-surface": "2175b255bc3c3950e896818a5409ae145a2db305",
     "refs/heads/pr/portable-chat": "bce6af2d525f8ffef3a31fc39b1088ebf2a60d1c",
+    "refs/heads/pr/sortable-table": "4eb4da74b64769ba80fa529ea6597a252bee3fea",
     "refs/heads/pr/viewport-positioning": "aedcc18dfb909be5df789905f69705d67252c971"
   },
   "manifest": {
@@ -46,7 +48,8 @@
       "stacks": [
         "portable-chat",
         "conversation-surface",
-        "viewport-positioning"
+        "viewport-positioning",
+        "sortable-table"
       ],
       "strategy": "cherry-pick"
     },
@@ -97,16 +100,30 @@
         "id": "viewport-positioning",
         "integration_branch": "main-integration",
         "target_branch": "main"
+      },
+      {
+        "base": {
+          "kind": "remote-ref",
+          "ref": "refs/heads/main",
+          "role": "canonical"
+        },
+        "branch": "pr/sortable-table",
+        "commits": [
+          "4eb4da74b64769ba80fa529ea6597a252bee3fea"
+        ],
+        "id": "sortable-table",
+        "integration_branch": "main-integration",
+        "target_branch": "main"
       }
     ],
     "version": 2
   },
   "manifest_digest": "3c12729fad35569535888e7113e63f59e2e544c6c88707f58039a0febf8b0486",
-  "operation_token": "3a568647-5390-4e60-a9eb-04360b04558b",
-  "parent_state": "138e45fc3b4df96a3a4584ba6a51a1e810ee97fd",
+  "operation_token": "25dee283-7c19-486c-a477-a591ef740bb1",
+  "parent_state": "e7b802270843f202aa29e5b0219b35ec64bc3972",
   "projection_status": "partial",
-  "publication_id": "ea167e0b-80fb-429a-a85c-d99bc654ad3b",
-  "publication_scope": "stack:portable-chat",
+  "publication_id": "e9fc40f2-4884-4783-8a15-ed5c15265721",
+  "publication_scope": "compose-stack:sortable-table",
   "schema_version": 2,
   "syncwheel_version": "0.53.20",
   "tombstones": []
