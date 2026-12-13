@@ -288,3 +288,48 @@ test('restores focus from a removed row action and preserves focus outside the g
   assert.deepEqual(s.tabStops(), [s.header(1)]);
   assert.equal(document.activeElement, outside);
 });
+
+test('restores navigation when a row action is replaced with text in the same cell', (t) => {
+  const actionColumn = {
+    id: 'actions',
+    header: 'Actions',
+    renderCell: (_row, props) => h('button', props, 'Open'),
+  };
+  const s = setup(t, { columns: [columns[0], actionColumn] });
+  const cell = s.cell(0, 1);
+  const action = cell.querySelector('button');
+  const textColumn = { ...actionColumn, renderCell: () => 'Complete' };
+  focus(cell);
+  press('F2');
+  assert.equal(document.activeElement, action);
+
+  s.render({ columns: [columns[0], textColumn] });
+  assert.equal(s.cell(0, 1), cell);
+  assert.equal(cell.textContent, 'Complete');
+  assert.ok(document.activeElement === cell, 'the retained cell regains focus');
+  press('ArrowLeft');
+  assert.equal(document.activeElement, s.cell(0));
+
+  const outside = document.createElement('button');
+  document.body.append(outside);
+  t.after(() => outside.remove());
+  s.render({ columns: [columns[0], actionColumn] });
+  focus(cell);
+  press('F2');
+  focus(outside);
+  s.render({ columns: [columns[0], textColumn] });
+  assert.equal(document.activeElement, outside);
+});
+
+test('restores navigation when a sort button is removed from the same header', (t) => {
+  const s = setup(t);
+  const header = s.header(1);
+  focus(header.querySelector('button'));
+
+  s.render({ columns: [columns[0], { ...columns[1], sort: undefined }] });
+  assert.equal(s.header(1), header);
+  assert.equal(header.querySelector('button'), null);
+  assert.ok(document.activeElement === header, 'the retained header regains focus');
+  press('ArrowDown');
+  assert.equal(document.activeElement, s.cell(0, 1));
+});

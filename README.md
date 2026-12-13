@@ -118,6 +118,10 @@ selection. To add links or controls, spread the second `renderCell` argument ont
 control. Enter or F2 focuses the first enabled control, Tab moves through controls in the
 cell, and Escape returns focus to the cell.
 
+If the focused control is removed, focus returns to the cell or moves to the remaining grid
+tab stop. Wide tables scroll inside their own container when using the stylesheet, and keyboard
+navigation brings the focused cell into view.
+
 ## Boundaries
 
 - Put reusable components here, abstracted and generalized as much as possible.
@@ -129,6 +133,8 @@ cell, and Escape returns focus to the cell.
 ```bash
 npm ci
 npm run ci:checks   # typecheck, build, component contract tests, npm pack --dry-run
+npx playwright install chromium --only-shell
+npm run test:browser # Chromium regression tests using the build from ci:checks
 npm run changeset   # describe a user-visible change
 ```
 

@@ -378,6 +378,12 @@
   }
 }
 
+.ryl-data-table-scroll {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
 .ryl-data-table {
   inline-size: 100%;
   border-collapse: collapse;

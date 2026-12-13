@@ -70,6 +70,12 @@ function navigationTarget(cell: HTMLTableCellElement): HTMLElement {
   return cell.querySelector<HTMLButtonElement>(':scope > [data-ryl-table-sort]') ?? cell;
 }
 
+function focusCell(cell: HTMLTableCellElement) {
+  const target = navigationTarget(cell);
+  target.focus({ preventScroll: true });
+  target.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
 function focusAction(action: HTMLElement): boolean {
   const view = action.ownerDocument.defaultView;
   if (view) {
@@ -93,7 +99,7 @@ function handleCellKeys(event: KeyboardEvent<HTMLTableCellElement>, select?: () 
   if (event.target !== target) {
     if (event.key === 'Escape') {
       event.preventDefault();
-      target.focus();
+      focusCell(cell);
     } else if (event.key === 'Tab') {
       const actions = Array.from(cell.querySelectorAll<HTMLElement>(enabledAction));
       const index = actions.findIndex((action) => action === event.target);
@@ -149,7 +155,7 @@ function handleCellKeys(event: KeyboardEvent<HTMLTableCellElement>, select?: () 
 
   event.preventDefault();
   const next = table.rows[rowIndex]?.cells[columnIndex];
-  if (next) navigationTarget(next).focus();
+  if (next) focusCell(next);
 }
 
 /** A keyboard-navigable table with optional sorting and row selection. */
@@ -171,26 +177,31 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
   const [sortState, setSort] = useState(defaultSort);
   const [selectionState, setSelection] = useState(defaultSelectedKeys);
   const [focus, setFocus] = useState<{ key: Key | null; columnId: string }>();
+  const tableRef = useRef<HTMLTableElement>(null);
   const tabStopCell = useRef<HTMLTableCellElement>(null);
-  const previouslyFocusedCell = useRef<HTMLTableCellElement>(null);
-  const attachTabStop = useCallback((cell: HTMLTableCellElement | null) => {
-    if (!cell) return;
-    tabStopCell.current = cell;
-    return () => {
-      // Capture focus while the cell is still attached, before removal can blur it.
-      if (cell.contains(cell.ownerDocument.activeElement)) previouslyFocusedCell.current = cell;
-      tabStopCell.current = null;
-    };
+  const focusedElement = useRef<Element>(null);
+  const restoreFocus = useCallback(() => {
+    const table = tableRef.current;
+    const previous = focusedElement.current;
+    if (!table || !previous || table.contains(previous)) return;
+
+    focusedElement.current = null;
+    const { activeElement, body } = table.ownerDocument;
+    if (activeElement === body && tabStopCell.current) {
+      focusCell(tabStopCell.current);
+    }
   }, []);
 
+  useLayoutEffect(restoreFocus);
   useLayoutEffect(() => {
-    const previous = previouslyFocusedCell.current;
-    previouslyFocusedCell.current = null;
-    const next = tabStopCell.current;
-    if (!previous || previous.isConnected || !next) return;
-    const { activeElement, body } = previous.ownerDocument;
-    if (activeElement === body) navigationTarget(next).focus();
-  });
+    const table = tableRef.current;
+    const view = table?.ownerDocument.defaultView;
+    if (!table || !view) return;
+    // A component rendered inside a cell can remove a control without rerendering the table.
+    const observer = new view.MutationObserver(restoreFocus);
+    observer.observe(table, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [restoreFocus]);
 
   const sort = controlledSort === undefined ? sortState : controlledSort;
   const sortedColumn = columns.find((column) => column.id === sort?.columnId && column.sort);
@@ -222,9 +233,10 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
     onSelectionChange?.(next);
   }
 
-  return (
+  const grid = (
     <table
       {...props}
+      ref={tableRef}
       role="grid"
       aria-label={label}
       aria-multiselectable={selectionMode === 'multiple' ? true : undefined}
@@ -239,7 +251,7 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
               <th
                 key={column.id}
                 scope="col"
-                ref={tabIndex === 0 ? attachTabStop : undefined}
+                ref={tabIndex === 0 ? tabStopCell : undefined}
                 aria-sort={direction}
                 tabIndex={column.sort ? undefined : tabIndex}
                 onFocus={() => setFocus({ key: null, columnId: column.id })}
@@ -272,7 +284,7 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
                 return (
                   <td
                     key={column.id}
-                    ref={tabIndex === 0 ? attachTabStop : undefined}
+                    ref={tabIndex === 0 ? tabStopCell : undefined}
                     tabIndex={tabIndex}
                     onFocus={() => setFocus({ key, columnId: column.id })}
                     onKeyDown={(event) => handleCellKeys(event, select)}
@@ -294,5 +306,28 @@ export function DataTable<Row, Key extends DataTableKey = DataTableKey>({
         })}
       </tbody>
     </table>
+  );
+
+  return (
+    <div
+      className="ryl-data-table-scroll"
+      onFocusCapture={(event) => {
+        if (tableRef.current?.contains(event.target)) focusedElement.current = event.target;
+      }}
+      onBlurCapture={(event) => {
+        const blurred = event.target;
+        if (event.relatedTarget) {
+          focusedElement.current = null;
+          return;
+        }
+
+        // A browser can emit blur before it detaches the focused control.
+        queueMicrotask(() => {
+          if (focusedElement.current === blurred && blurred.isConnected) focusedElement.current = null;
+        });
+      }}
+    >
+      {grid}
+    </div>
   );
 }
