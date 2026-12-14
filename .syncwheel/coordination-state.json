@@ -1,7 +1,5 @@
 {
-  "changed_refs": {
-    "refs/heads/pr/sortable-table": "4eb4da74b64769ba80fa529ea6597a252bee3fea"
-  },
+  "changed_refs": {},
   "claims": {
     "refs/heads/main-integration": "62bebd812807c25c6dac258e186d7fa607a118fc",
     "refs/heads/pr/conversation-surface": "c809d631b10e7beec0703e13947390054017d7d8",
@@ -10,13 +8,13 @@
     "refs/heads/pr/viewport-positioning": "6e3f77725f4801fac828482d5edc64b9a62518a6"
   },
   "coordination_id": "default",
-  "created_at": "2026-12-13T12:47:08+00:00",
+  "created_at": "2026-12-14T16:16:03+00:00",
   "installation_id": "e83434d1-e09b-4dd1-8bdf-a5f7970573c6",
   "managed_refs": {
     "refs/heads/main-integration": "8dd2b329f6253f37db963a98876c7c761ab40057",
     "refs/heads/pr/conversation-surface": "2175b255bc3c3950e896818a5409ae145a2db305",
-    "refs/heads/pr/portable-chat": "bce6af2d525f8ffef3a31fc39b1088ebf2a60d1c",
-    "refs/heads/pr/sortable-table": "4eb4da74b64769ba80fa529ea6597a252bee3fea",
+    "refs/heads/pr/portable-chat": "970efe2e2b1a0dc6984d77db34487f9b7d2a59a5",
+    "refs/heads/pr/sortable-table": "d552f088f818ba14c34a56df8b730cd0e261d704",
     "refs/heads/pr/viewport-positioning": "aedcc18dfb909be5df789905f69705d67252c971"
   },
   "manifest": {
@@ -120,11 +118,34 @@
   },
   "manifest_digest": "3c12729fad35569535888e7113e63f59e2e544c6c88707f58039a0febf8b0486",
   "operation_token": "25dee283-7c19-486c-a477-a591ef740bb1",
-  "parent_state": "e7b802270843f202aa29e5b0219b35ec64bc3972",
+  "parent_state": "c35b2353798dc64d54646a94bd837edd75d9af58",
   "projection_status": "partial",
-  "publication_id": "e9fc40f2-4884-4783-8a15-ed5c15265721",
-  "publication_scope": "compose-stack:sortable-table",
+  "publication_id": "dee82e09-1d24-4a51-a9ab-875176ef299d",
+  "publication_scope": "repair-evidence-set:v2",
+  "repair_evidence": {
+    "planDigest": "fd52bd9d0b099cf69afee7837e766ae4777489c16c9a508036ca268b4df43f0b",
+    "proof": "exact-fast-forward-ancestry",
+    "refs": {
+      "refs/heads/pr/portable-chat": {
+        "advanceCommitCount": 1,
+        "advanceCommitsDigest": "8a6719e8d5e915825ea6924d9eaf1accc77cdd8186c90705da8164dc828db94e",
+        "observedTip": "970efe2e2b1a0dc6984d77db34487f9b7d2a59a5",
+        "observedTree": "535cb47215c003bd6ac1df3b2c9094dca1f854da",
+        "recordedTip": "bce6af2d525f8ffef3a31fc39b1088ebf2a60d1c",
+        "recordedTree": "8746727965408c8cdf6430d54d3f2f0eb30cf7a1"
+      },
+      "refs/heads/pr/sortable-table": {
+        "advanceCommitCount": 3,
+        "advanceCommitsDigest": "fb837d5afe0066493e62df46d7e811cdf933601aea3f6615d2936b8a91aee715",
+        "observedTip": "d552f088f818ba14c34a56df8b730cd0e261d704",
+        "observedTree": "b51f6ab4466bac7b9992527f1ed991772af7ed27",
+        "recordedTip": "4eb4da74b64769ba80fa529ea6597a252bee3fea",
+        "recordedTree": "0e67c779733e9bdce05dfe241a22406d7d91d432"
+      }
+    },
+    "schemaVersion": 2
+  },
   "schema_version": 2,
-  "syncwheel_version": "0.53.20",
+  "syncwheel_version": "0.53.25",
   "tombstones": []
 }
