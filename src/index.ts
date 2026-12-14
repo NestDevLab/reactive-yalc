@@ -40,3 +40,6 @@ export { createMemoryChatStateStore } from './chat-state-store.js';
 export type {
   ChatPendingAttachment, ChatReadingPosition, ChatStateKey, ChatStateStore, ChatSurfaceState,
 } from './chat-state-store.js';
+
+export { DataTable } from './data-table.js';
+export type { DataTableColumn, DataTableKey, DataTableProps, DataTableSort } from './data-table.js';
