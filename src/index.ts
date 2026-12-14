@@ -19,3 +19,6 @@ export type { ConversationMessageProps, ConversationSurfaceProps } from './conve
 
 export { calculateViewportPosition, normalizeViewportPosition, useViewportPosition } from './viewport-position.js';
 export type { ViewportPoint, ViewportSize, ViewportInsets, ViewportPositionOptions } from './viewport-position.js';
+
+export { DataTable } from './data-table.js';
+export type { DataTableColumn, DataTableKey, DataTableProps, DataTableSort } from './data-table.js';
