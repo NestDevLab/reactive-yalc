@@ -1,10 +1,11 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { HTMLAttributes, ReactNode, Ref } from 'react';
 
 export type ConversationSurfaceProps = Omit<HTMLAttributes<HTMLElement>, 'children'> & {
   /** Accessible name for the complete conversation panel. */
   label: string;
   /** Accessible name for the keyboard-scrollable transcript. */
   transcriptLabel: string;
+  transcriptRef?: Ref<HTMLDivElement>;
   header: ReactNode;
   children: ReactNode;
   composer?: ReactNode;
@@ -18,6 +19,7 @@ export type ConversationSurfaceProps = Omit<HTMLAttributes<HTMLElement>, 'childr
 export function ConversationSurface({
   label,
   transcriptLabel,
+  transcriptRef,
   header,
   children,
   composer,
@@ -32,6 +34,7 @@ export function ConversationSurface({
     <section {...props} aria-label={label} className={['ryl-conversation', className].filter(Boolean).join(' ')}>
       <header className="ryl-conversation-header">{header}</header>
       <div
+        ref={transcriptRef}
         className="ryl-conversation-transcript"
         role="region"
         aria-label={transcriptLabel}
