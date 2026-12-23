@@ -97,7 +97,7 @@ with Playwright Chromium. Run it after building when checking layout, scrolling 
 [controlled]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/data-table.tsx#L238-L266
 [transcript]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/conversation.tsx#L34-L49
 [theme]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/styles.css#L277-L290
-[focus]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/styles.css#L307-L325
+[focus]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/styles.css#L322-L325
 [preview]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/viewport-position.ts#L63-L86
 [complete]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/viewport-interaction.ts#L35-L46
 [store]: https://github.com/NestDevLab/reactive-yalc/blob/2a34e6cafeee32b00b533f89344a2fb3bc367374/src/chat-state-store.ts#L36-L50
